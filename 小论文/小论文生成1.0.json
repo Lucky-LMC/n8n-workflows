@@ -1,0 +1,1613 @@
+{
+  "name": "小论文生成1.0",
+  "nodes": [
+    {
+      "parameters": {
+        "jsCode": "// 拆分章节数据 - 从聚合所有要素节点获取完整数据（增强版，处理raw字段）\n// 将大纲拆分成多个章节item，每个item包含该章节生成所需的全部信息\n\nconst aggregatedData = $input.item.json;\n\nconsole.log('=== 拆分章节数据 ===');\nconsole.log('聚合数据结构:', Object.keys(aggregatedData));\n\n// 从聚合所有要素节点提取数据\nconst innovations = aggregatedData.extractedElements.innovations;\nconst outline = aggregatedData.extractedElements.outline;\nconst writingSuggestions = aggregatedData.extractedElements.writingSuggestions;\n\nconsole.log('创新点类型:', typeof innovations);\nconsole.log('大纲类型:', typeof outline);\nconsole.log('写作建议类型:', typeof writingSuggestions);\nconsole.log('大纲内容:', JSON.stringify(outline).substring(0, 500));\n\n// 安全解析JSON字符串\nconst safeJsonParse = (data) => {\n  if (!data) return null;\n  if (typeof data === 'string') {\n    try {\n      return JSON.parse(data);\n    } catch (e) {\n      console.log('JSON解析失败:', e.message);\n      return null;\n    }\n  }\n  return data;\n};\n\n// 解析大纲数据\nlet parsedOutline = safeJsonParse(outline);\nif (!parsedOutline) {\n  parsedOutline = outline;\n}\n\n// 特殊处理：如果大纲包含raw字段，说明是纯文本输出\nif (parsedOutline && parsedOutline.raw && typeof parsedOutline.raw === 'string') {\n  console.warn('检测到大纲数据包含raw字段（纯文本格式），尝试从文本中提取JSON');\n  \n  const rawText = parsedOutline.raw;\n  \n  // 尝试从文本中提取JSON代码块\n  const jsonMatch = rawText.match(/```(?:json)?\\s*(\\{[\\s\\S]*?\\})\\s*```/);\n  if (jsonMatch) {\n    try {\n      parsedOutline = JSON.parse(jsonMatch[1]);\n      console.log('成功从Markdown代码块中提取JSON');\n    } catch (e) {\n      console.error('从代码块提取JSON失败:', e.message);\n    }\n  } else {\n    // 尝试直接查找JSON对象\n    const directJsonMatch = rawText.match(/\\{[\\s\\S]*\"outline\"[\\s\\S]*\\}/);\n    if (directJsonMatch) {\n      try {\n        parsedOutline = JSON.parse(directJsonMatch[0]);\n        console.log('成功从文本中提取JSON对象');\n      } catch (e) {\n        console.error('提取JSON对象失败:', e.message);\n      }\n    }\n  }\n  \n  // 如果还是无法解析，抛出友好的错误\n  if (parsedOutline.raw) {\n    throw new Error(`\n大纲生成失败：AI返回了纯文本而非JSON格式。\n\n返回内容的前500字符：\n${rawText.substring(0, 500)}\n\n请检查\"生成大纲\"节点的提示词，确保：\n1. 明确要求输出JSON格式\n2. 提示词中有\"输出JSON格式\"或\"只输出JSON，不要其他内容\"等明确指示\n3. 可能需要在System Message中强调输出格式要求\n\n建议修改\"生成大纲\"节点的提示词，在末尾添加：\n\"**重要：直接输出JSON对象，不要任何其他文字说明。**\"\n    `);\n  }\n}\n\nconsole.log('解析后的大纲类型:', typeof parsedOutline);\nconsole.log('解析后的大纲keys:', parsedOutline ? Object.keys(parsedOutline) : 'null');\n\n// 提取大纲的章节数组 - 支持多种格式\nlet chapters = [];\n\nif (Array.isArray(parsedOutline)) {\n  // 如果outline本身就是数组\n  chapters = parsedOutline;\n  console.log('大纲本身是数组');\n} else if (parsedOutline && Array.isArray(parsedOutline.outline)) {\n  // 如果outline是对象，包含outline字段\n  chapters = parsedOutline.outline;\n  console.log('从outline.outline提取章节数组');\n} else if (parsedOutline && typeof parsedOutline === 'object') {\n  // 尝试查找可能的章节数组字段\n  const possibleFields = ['chapters', 'items', 'data'];\n  for (const field of possibleFields) {\n    if (Array.isArray(parsedOutline[field])) {\n      chapters = parsedOutline[field];\n      console.log(`从outline.${field}提取章节数组`);\n      break;\n    }\n  }\n}\n\nif (!Array.isArray(chapters) || chapters.length === 0) {\n  console.error('无法提取章节数组，大纲数据:', JSON.stringify(parsedOutline).substring(0, 500));\n  throw new Error(`\n大纲数据格式错误：无法提取章节数组。\n\n大纲数据类型: ${typeof parsedOutline}\n大纲数据内容（前200字符）: ${JSON.stringify(parsedOutline).substring(0, 200)}\n\n期望的数据格式示例：\n{\n  \"outline\": [\n    {\n      \"chapter\": \"第一章\",\n      \"title\": \"绪论\",\n      \"sections\": [...]\n    }\n  ]\n}\n\n或直接是数组：\n[\n  {\n    \"chapter\": \"第一章\",\n    \"title\": \"绪论\",\n    \"sections\": [...]\n  }\n]\n\n请检查\"生成大纲\"和\"格式化大纲供审核\"节点的输出格式。\n  `);\n}\n\nconsole.log(`大纲包含 ${chapters.length} 个章节`);\n\n// 解析创新点和写作建议\nlet parsedInnovations = safeJsonParse(innovations) || innovations;\nlet parsedSuggestions = safeJsonParse(writingSuggestions) || writingSuggestions;\n\n// 提取创新点数组\nconst innovationsArray = Array.isArray(parsedInnovations) \n  ? parsedInnovations \n  : (parsedInnovations && parsedInnovations.innovations) \n    ? parsedInnovations.innovations \n    : [];\n\n// 提取写作建议数组\nconst suggestionsArray = Array.isArray(parsedSuggestions)\n  ? parsedSuggestions\n  : (parsedSuggestions && parsedSuggestions.suggestions)\n    ? parsedSuggestions.suggestions\n    : [];\n\nconsole.log(`创新点数量: ${innovationsArray.length}`);\nconsole.log(`写作建议数量: ${suggestionsArray.length}`);\n\n// 为每个章节创建一个item\nconst chapterItems = chapters.map((chapter, index) => {\n  console.log(`处理章节 ${index + 1}: ${chapter.chapter} ${chapter.title}`);\n\n  // 从写作建议中找到对应该章节的建议\n  const chapterSuggestion = suggestionsArray.find(\n    s => s.chapter === chapter.chapter || s.chapterTitle === chapter.title\n  );\n\n  if (!chapterSuggestion) {\n    console.warn(`警告: 章节 ${chapter.chapter} 未找到对应的写作建议`);\n  }\n\n  return {\n    json: {\n      chapterIndex: index,\n      totalChapters: chapters.length,\n\n      // 当前章节的大纲信息\n      chapterOutline: {\n        chapter: chapter.chapter,\n        title: chapter.title,\n        sections: chapter.sections || []\n      },\n\n      // 该章节的写作建议\n      writingSuggestion: chapterSuggestion || {\n        chapter: chapter.chapter,\n        chapterTitle: chapter.title,\n        sections: []\n      },\n\n      // 全部创新点（供所有章节参考）\n      innovations: innovationsArray\n    }\n  };\n});\n\nconsole.log(`成功拆分为 ${chapterItems.length} 个章节item`);\n\nreturn chapterItems;\n"
+      },
+      "id": "218e1a26-a0f0-437e-be9b-54642e976c5f",
+      "name": "拆分章节数据",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        21344,
+        3984
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// 聚合所有要素 - 包含大纲\n// 创新点 → 大纲 → 写作建议 顺序执行\n// 使用$()函数从各个节点直接获取数据\n\nconsole.log('=== 聚合所有要素(含大纲) ===');\n\n// 从各个节点获取数据\nconst innovationsData = $('格式化创新点供审核').item.json.innovations;\nconst outlineData = $('格式化大纲供审核').item.json.outline;\nconst writingSuggestionsData = $('生成写作建议').item.json;\nconst parsedMaterials = $('最终数据聚合').item.json.parsedMaterials;\n\nconsole.log('从各节点获取的数据:');\nconsole.log('  - 创新点:', innovationsData ? 'OK' : 'MISS');\nconsole.log('  - 大纲:', outlineData ? 'OK' : 'MISS');\nconsole.log('  - 写作建议:', writingSuggestionsData ? 'OK' : 'MISS');\nconsole.log('  - 原始材料:', parsedMaterials ? 'OK' : 'MISS');\n\n// 安全地解析JSON\nconst safeJsonParse = (data, fallback) => {\n  if (!data) return fallback || {};\n  if (typeof data === 'object') return data;\n  try {\n    return JSON.parse(data);\n  } catch (error) {\n    console.log('JSON解析失败:', error.message);\n    return fallback || {};\n  }\n};\n\nconst innovations = safeJsonParse(innovationsData);\nconst outline = safeJsonParse(outlineData);\nconst suggestions = safeJsonParse(writingSuggestionsData);\n\nconst result = {\n  originalMaterials: {\n    literature: parsedMaterials.literature || '',\n    referencePapers: parsedMaterials.referencePapers || []\n  },\n  extractedElements: {\n    innovations: innovations,\n    outline: outline,\n    writingSuggestions: suggestions\n  }\n};\n\nconsole.log('所有要素聚合完成，准备生成论文');\nconsole.log(`  - 创新点: ${Array.isArray(innovations) ? innovations.length : innovations.innovations?.length || 0} 个`);\nconsole.log(`  - 大纲章节: ${outline.outline?.length || 0} 章`);\nconsole.log(`  - 写作建议: ${suggestions.suggestions?.length || 0} 条`);\n\nreturn [{json: result}];"
+      },
+      "id": "4ad99598-0b9e-48e7-9e3b-3f9a3d7d6d37",
+      "name": "聚合所有要素",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        21120,
+        4000
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// 最终数据聚合 - 包含开题报告\nconsole.log('=== 最终数据聚合(含开题报告) ===');\n\nconst allItems = $input.all();\nconsole.log(`合并节点输出的item数量: ${allItems.length}`);\n\nlet papersData = null;\nlet literatureData = null;\nlet proposalData = null;\n\nallItems.forEach((item, index) => {\n  console.log(`Item ${index}:`, Object.keys(item.json));\n\n  if (item.json.type === 'referencePapers') {\n    papersData = item.json;\n    console.log(`找到参考论文数据: ${papersData.count} 篇`);\n  } else if (item.json.type === 'literature' && item.json.data) {\n    literatureData = item.json.data;\n    console.log(`找到文献综述数据: ${literatureData.length} 字符`);\n  } else if (item.json.type === 'proposal' && item.json.data) {\n    proposalData = item.json.data;\n    console.log(`找到开题报告数据: ${proposalData.length} 字符`);\n  }\n});\n\nif (!papersData || !literatureData || !proposalData) {\n  console.error('数据不完整:', {\n    hasPapers: !!papersData,\n    hasLiterature: !!literatureData,\n    hasProposal: !!proposalData\n  });\n  throw new Error('合并后的数据不完整，请检查三个分支是否都正确执行');\n}\n\nconst referencePapers = papersData.papers || [];\n\nconsole.log(`文献综述: ${literatureData.length} 字符`);\nconsole.log(`开题报告: ${proposalData.length} 字符`);\nconsole.log(`参考论文: ${referencePapers.length} 篇`);\n\nconst parsedMaterials = {\n  proposal: proposalData,\n  literature: literatureData,\n  referencePapers: referencePapers\n};\n\nconsole.log('✓ 数据聚合完成（含开题报告），准备进入Agent处理阶段');\n\nreturn [{\n  json: {\n    parsedMaterials: parsedMaterials\n  }\n}];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        18560,
+        4032
+      ],
+      "id": "78dc07a2-effb-4398-8248-66dc056f5163",
+      "name": "最终数据聚合"
+    },
+    {
+      "parameters": {
+        "jsCode": "// 格式化创新点供审核 - 增强版：清理AI思考过程，美化显示\nconst agentOutput = $input.item.json;\nconst innovationsData = agentOutput.output || agentOutput.text || agentOutput;\n\nconsole.log('=== 格式化创新点供审核（增强版） ===');\nconsole.log('原始数据类型:', typeof innovationsData);\n\n/**\n * 清理AI生成内容中的思考过程，提取纯JSON\n */\nfunction cleanAndExtractJSON(rawData) {\n  if (!rawData) return null;\n\n  let data = rawData;\n\n  // 如果是字符串，尝试清理\n  if (typeof data === 'string') {\n    console.log('检测到字符串数据，开始清理...');\n\n    // 1. 删除开头的思考过程（多种模式）\n    data = data.replace(/^[\\s\\S]*?(?=\\{)/g, '');\n\n    // 2. 尝试提取JSON代码块（如果在markdown中）\n    const jsonBlockMatch = data.match(/```(?:json)?\\s*(\\{[\\s\\S]*?\\})\\s*```/);\n    if (jsonBlockMatch) {\n      console.log('从Markdown代码块中提取JSON');\n      data = jsonBlockMatch[1];\n    }\n\n    // 3. 尝试提取第一个完整的JSON对象\n    const jsonMatch = data.match(/(\\{[\\s\\S]*\"innovations\"[\\s\\S]*?\\][\\s\\S]*?\\})/);\n    if (jsonMatch) {\n      console.log('提取到JSON对象');\n      data = jsonMatch[1];\n    }\n\n    // 4. 删除JSON后面的多余内容\n    data = data.replace(/\\}\\s*```[\\s\\S]*$/g, '}');\n  }\n\n  return data;\n}\n\n/**\n * 安全解析JSON\n */\nfunction safeParseJSON(data) {\n  if (!data) return [];\n\n  // 如果已经是对象，直接处理\n  if (typeof data === 'object' && !Array.isArray(data)) {\n    if (data.innovations) {\n      return data.innovations;\n    }\n    return [data];\n  }\n\n  // 如果是数组\n  if (Array.isArray(data)) {\n    return data;\n  }\n\n  // 如果是字符串，尝试解析\n  if (typeof data === 'string') {\n    try {\n      const parsed = JSON.parse(data);\n      if (parsed.innovations) {\n        return parsed.innovations;\n      }\n      if (Array.isArray(parsed)) {\n        return parsed;\n      }\n      return [parsed];\n    } catch (e) {\n      console.error('JSON解析失败:', e.message);\n      console.log('失败的数据（前200字符）:', data.substring(0, 200));\n      return [];\n    }\n  }\n\n  return [];\n}\n\n// 清理并提取创新点数据\nconst cleanedData = cleanAndExtractJSON(innovationsData);\nconst innovations = safeParseJSON(cleanedData);\n\nconsole.log(`成功提取 ${innovations.length} 个创新点`);\n\n// 如果没有提取到创新点，返回错误信息\nif (innovations.length === 0) {\n  const errorReport = `\n<div style=\"color: #d32f2f; padding: 20px; background: #ffebee; border-radius: 8px;\">\n  <h3>⚠️ 创新点提取失败</h3>\n  <p>未能从AI输出中提取到有效的创新点数据。</p>\n  <p>原始数据类型: ${typeof innovationsData}</p>\n  <p><strong>建议操作：</strong></p>\n  <ul>\n    <li>检查\"生成创新点\"节点的输出格式</li>\n    <li>确认AI返回了正确的JSON格式</li>\n    <li>重新运行工作流</li>\n  </ul>\n</div>\n`;\n\n  return [{\n    json: {\n      originalOutput: agentOutput,\n      innovations: [],\n      reviewReport: errorReport,\n      error: true\n    }\n  }];\n}\n\n/**\n * 生成美化的HTML报告\n */\nfunction generateHTMLReport(innovations) {\n  // HTML头部\n  const header = `\n<div style=\"margin-bottom: 24px;\">\n  <h2 style=\"color: #1976d2; margin: 0 0 8px 0; font-size: 24px;\">📋 创新点审核报告</h2>\n  <p style=\"color: #666; margin: 0; font-size: 14px;\">共识别 <strong style=\"color: #1976d2;\">${innovations.length}</strong> 个创新点</p>\n</div>\n`;\n\n  // 生成每个创新点的HTML卡片\n  const innovationCards = innovations.map((inn, index) => {\n    const id = inn.id || (index + 1);\n    const title = inn.title || `创新点 ${id}`;\n    const content = inn.content || '（内容未指定）';\n    const type = inn.type || '未分类';\n    const source = inn.source || '未指定';\n    const gap = inn.gap || '未说明';\n    const significance = inn.significance || '未说明';\n\n    return `\n<div style=\"margin-bottom: 20px; padding: 20px; background: #ffffff; border: 2px solid #e3f2fd; border-radius: 12px; box-shadow: 0 2px 8px rgba(0,0,0,0.08);\">\n  <div style=\"display: flex; align-items: center; margin-bottom: 12px;\">\n    <span style=\"display: inline-block; width: 32px; height: 32px; line-height: 32px; text-align: center; background: #1976d2; color: white; border-radius: 50%; font-weight: bold; margin-right: 12px;\">${id}</span>\n    <h3 style=\"margin: 0; color: #1565c0; font-size: 18px; flex: 1;\">${title}</h3>\n    <span style=\"padding: 4px 12px; background: #e3f2fd; color: #1976d2; border-radius: 16px; font-size: 13px; font-weight: 500;\">${type}</span>\n  </div>\n\n  <div style=\"margin-bottom: 16px; padding: 16px; background: #f5f5f5; border-radius: 8px; line-height: 1.8;\">\n    <p style=\"margin: 0; color: #333; font-size: 15px;\">${content}</p>\n  </div>\n\n  <div style=\"display: grid; grid-template-columns: 1fr 1fr; gap: 12px;\">\n    <div>\n      <div style=\"font-size: 12px; color: #666; font-weight: 500; margin-bottom: 4px;\">📚 来源</div>\n      <div style=\"font-size: 14px; color: #333;\">${source}</div>\n    </div>\n    <div>\n      <div style=\"font-size: 12px; color: #666; font-weight: 500; margin-bottom: 4px;\">🎯 研究空白</div>\n      <div style=\"font-size: 14px; color: #333;\">${gap}</div>\n    </div>\n  </div>\n\n  <div style=\"margin-top: 12px; padding-top: 12px; border-top: 1px solid #e0e0e0;\">\n    <div style=\"font-size: 12px; color: #666; font-weight: 500; margin-bottom: 4px;\">⭐ 学术价值</div>\n    <div style=\"font-size: 14px; color: #333;\">${significance}</div>\n  </div>\n</div>\n`;\n  }).join('');\n\n  // HTML尾部\n  const footer = `\n<div style=\"margin-top: 24px; padding: 16px; background: #fff3e0; border-left: 4px solid #ff9800; border-radius: 4px;\">\n  <p style=\"margin: 0 0 8px 0; color: #e65100; font-weight: 500; font-size: 15px;\">📝 审核说明</p>\n  <ul style=\"margin: 0; padding-left: 20px; color: #666; line-height: 1.8;\">\n    <li>如果对以上创新点满意，请选择\"<strong>通过，进入下一步</strong>\"</li>\n    <li>如果需要修改，请选择\"<strong>不满意，重新生成</strong>\"，并在下方输入具体的修改意见</li>\n    <li>修改意见示例：\"第2个创新点需要更加具体，建议增加技术细节\"</li>\n  </ul>\n</div>\n`;\n\n  return header + innovationCards + footer;\n}\n\n// 生成HTML报告\nconst htmlReport = generateHTMLReport(innovations);\n\n// 同时生成纯文本版本（用于日志）\nconst textReport = `\n创新点审核报告\n\n共识别 ${innovations.length} 个创新点：\n\n${innovations.map((inn, i) => {\n  const id = inn.id || (i + 1);\n  const title = inn.title || `创新点 ${id}`;\n  const type = inn.type || '未分类';\n  return `${id}. 【${type}】${title}`;\n}).join('\\n')}\n\n请审核以上创新点并做出决策。\n`;\n\nconsole.log(textReport);\n\n// 返回结果\nreturn [{\n  json: {\n    originalOutput: agentOutput,\n    innovations: innovations,\n    reviewReport: htmlReport,  // HTML格式用于表单显示\n    textReport: textReport,     // 文本格式用于日志\n    count: innovations.length,\n    error: false\n  }\n}];\n"
+      },
+      "id": "0e2499e8-3247-4c80-870d-c11ded8ba862",
+      "name": "格式化创新点供审核",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        19088,
+        4048
+      ]
+    },
+    {
+      "parameters": {
+        "formFields": {
+          "values": [
+            {
+              "fieldType": "html",
+              "html": "<div style=\"max-width:100%;margin:0 0 16px;padding:20px;background:#f5f7ff;border:1px solid #dfe3f8;border-radius:8px;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif;color:#1a1a1a;line-height:1.6;font-size:16px;\">\n  <div style=\"white-space:pre-line;\">{{ $json.reviewReport }}</div>\n</div>"
+            },
+            {
+              "fieldLabel": "审核决策",
+              "fieldType": "dropdown",
+              "fieldOptions": {
+                "values": [
+                  {
+                    "option": "通过，进入下一步"
+                  },
+                  {
+                    "option": "不满意，重新生成"
+                  }
+                ]
+              },
+              "requiredField": true
+            },
+            {
+              "fieldLabel": "修改意见（如选择重新生成，请详细说明需要调整的内容）",
+              "fieldType": "textarea"
+            }
+          ]
+        },
+        "options": {
+          "formTitle": " ",
+          "buttonLabel": "确认选择"
+        }
+      },
+      "type": "n8n-nodes-base.form",
+      "typeVersion": 1,
+      "position": [
+        19280,
+        4048
+      ],
+      "id": "bd998c9c-cc68-4fbf-9458-dd03128e731b",
+      "name": "创新点审核表单",
+      "webhookId": "wait-innovation-review"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "innovation-continue-check",
+              "leftValue": "={{ $json['审核决策'] }}",
+              "rightValue": "不满意，重新生成",
+              "operator": {
+                "type": "string",
+                "operation": "equals",
+                "name": "filter.operator.equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "5caedc6f-5106-4055-bad4-9081ace90a9c",
+      "name": "是否继续生成判断",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        19456,
+        4048
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// 提取文献综述MD - 改用Extract from File节点处理\nconst classified = $('文件分流处理1').first().json;\nconst mdFile = classified.mdFile;\nconst binaryData = $('文件分流处理1').first().binary;\n\nconsole.log('=== 提取文献综述MD ===');\nconsole.log(`文件名: ${mdFile.fileName}`);\n\n// 直接传递binary数据给Extract from File节点处理\nreturn [{\n  json: {\n    type: 'literature',\n    fileName: mdFile.fileName\n  },\n  binary: {\n    data: binaryData[mdFile.key]\n  }\n}];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        14496,
+        3808
+      ],
+      "id": "85fc7161-d5b2-43b7-aca7-aabb30a9ca38",
+      "name": "提取文献综述MD1"
+    },
+    {
+      "parameters": {
+        "operation": "text",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.extractFromFile",
+      "typeVersion": 1.1,
+      "position": [
+        16000,
+        3792
+      ],
+      "id": "2dfd5fa2-6a45-407d-8606-f10eb8b91d1c",
+      "name": "Extract from File(MD)1"
+    },
+    {
+      "parameters": {
+        "jsCode": "// 格式化文献综述数据以匹配最终数据聚合的要求\nconst extractedData = $json.data || '';\n\nconsole.log('=== 格式化文献综述数据 ===');\nconsole.log(`文献综述长度: ${extractedData.length} 字符`);\n\n// 输出符合最终数据聚合要求的格式\nreturn [{\n  json: {\n    type: 'literature',\n    data: extractedData\n  }\n}];"
+      },
+      "id": "def7bf5b-a841-4c2c-871c-faef2ae52db2",
+      "name": "格式化文献综述数据",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        17504,
+        3792
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "toText",
+        "sourceProperty": "output",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.convertToFile",
+      "typeVersion": 1.1,
+      "position": [
+        22496,
+        3888
+      ],
+      "id": "6ef112b1-7ceb-4af8-a168-a51b77fd6318",
+      "name": "Convert to File"
+    },
+    {
+      "parameters": {
+        "jsCode": "// 格式化大纲供后续使用(不需要审核)\nconst agentOutput = $input.item.json;\nconst outlineData = agentOutput.output || agentOutput.text || agentOutput;\n\nconsole.log('=== 格式化大纲 ===');\nconsole.log('原始数据类型:', typeof outlineData);\n\n// 安全解析JSON\nlet outline = {};\nif (typeof outlineData === 'string') {\n    try {\n        outline = JSON.parse(outlineData);\n    } catch (e) {\n        console.log('JSON解析失败:', e.message);\n        outline = { raw: outlineData };\n    }\n} else if (outlineData && outlineData.outline) {\n    outline = outlineData;\n} else if (typeof outlineData === 'object') {\n    outline = outlineData;\n}\n\nconsole.log(`大纲包含 ${outline.outline?.length || 0} 个章节`);\n\n// 传递原始数据,供后续节点使用\nreturn [{\n    json: {\n        originalOutput: agentOutput,\n        outline: outline,\n        formatted: true\n    }\n}];"
+      },
+      "id": "e8a75306-5629-4897-a4ad-3b1bd0be8f75",
+      "name": "格式化大纲供审核",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        20208,
+        4000
+      ]
+    },
+    {
+      "parameters": {
+        "options": {}
+      },
+      "type": "n8n-nodes-base.splitInBatches",
+      "typeVersion": 3,
+      "position": [
+        21664,
+        3920
+      ],
+      "id": "5370df08-1325-4ccd-a5d2-c8607cea56bc",
+      "name": "Loop Over Items"
+    },
+    {
+      "parameters": {
+        "jsCode": "// 聚合所有章节 - 超强清理版：彻底删除所有AI思考痕迹\n// 从论文单章节生成节点接收所有章节的输出，按顺序合并并深度清理格式\n\nconst allChapters = $input.all();\n\nconsole.log('=== 聚合所有章节（超强清理版） ===');\nconsole.log(`接收到 ${allChapters.length} 个章节`);\n\n// 按章节顺序排序\nconst sortedChapters = allChapters.sort((a, b) => {\n  return a.json.chapterIndex - b.json.chapterIndex;\n});\n\n// 提取每个章节的生成内容并清理格式\nlet fullPaper = '';\nconst chapterContents = [];\n\n/**\n * 超强清理函数：删除所有可能的AI思考过程模式\n */\nfunction cleanChapterContent(content) {\n  let cleaned = content;\n\n  console.log(`  [清理前] 长度: ${cleaned.length} 字符`);\n\n  // ========== 第一步：删除开头的AI思考过程 ==========\n\n  // 模式1: **Analyzing ...** 开头的思考\n  cleaned = cleaned.replace(/^\\*\\*Analyzing[\\s\\S]*?\\*\\*\\n+/gi, '');\n\n  // 模式2: **Planning ...** 开头的思考\n  cleaned = cleaned.replace(/^\\*\\*Planning[\\s\\S]*?\\*\\*\\n+/gi, '');\n\n  // 模式3: **Thinking ...** 开头的思考\n  cleaned = cleaned.replace(/^\\*\\*Thinking[\\s\\S]*?\\*\\*\\n+/gi, '');\n\n  // 模式4: \"Okay, here's...\" \"First, I...\" \"I'm...\" 等开头\n  cleaned = cleaned.replace(/^(?:Okay|First|Now|I'm|I am|I need|As a|My plan|My strategy|Let me)[\\s\\S]*?(?=\\n# 第)/gi, '');\n\n  // 模式5: **My ... Outline/Plan/Thoughts** 格式\n  cleaned = cleaned.replace(/^\\*\\*My (?:Plan|Thoughts|Chapter|Strategy|Approach)[\\s\\S]*?\\*\\*\\n+/gi, '');\n\n  // 模式6: **Chapter X: ...** 英文标题\n  cleaned = cleaned.replace(/^\\*\\*Chapter \\d+:.*?\\*\\*\\n+/gi, '');\n\n  // ========== 第二步：删除中间的思考段落 ==========\n\n  // 删除段落中间的 **Analyzing ...** 思考\n  cleaned = cleaned.replace(/\\n\\*\\*Analyzing[\\s\\S]*?\\*\\*\\n+/gi, '\\n\\n');\n\n  // 删除段落中间的 **Planning ...** 思考\n  cleaned = cleaned.replace(/\\n\\*\\*Planning[\\s\\S]*?\\*\\*\\n+/gi, '\\n\\n');\n\n  // 删除段落中间的其他思考模式\n  cleaned = cleaned.replace(/\\n\\*\\*(?:Thinking|Reflecting|Considering)[\\s\\S]*?\\*\\*\\n+/gi, '\\n\\n');\n\n  // 删除\"I'm currently focused on...\" \"I am...\" 等思考句子\n  cleaned = cleaned.replace(/\\n+I(?:'m| am) (?:currently |now |presently )?(?:focused on|considering|thinking about|working on)[\\s\\S]*?(?=\\n\\n|\\n#)/gi, '\\n\\n');\n\n  // 删除\"My current focus...\" \"My strategy...\" 等思考句子\n  cleaned = cleaned.replace(/\\n+My (?:current |main )?(?:focus|strategy|approach|plan) (?:is|involves|centers on)[\\s\\S]*?(?=\\n\\n|\\n#)/gi, '\\n\\n');\n\n  // ========== 第三步：删除章节末尾的冗余内容 ==========\n\n  // 删除\"论文组织结构\"小节\n  cleaned = cleaned.replace(/\\n## \\d+\\.\\d+ (?:论文组织结构|章节结构|本章结构)\\n[\\s\\S]*?(?=\\n#|$)/gi, '');\n\n  // 删除\"本章小结\"\n  cleaned = cleaned.replace(/\\n(?:##\\s+)?\\*\\*本章小结：?\\*\\*\\n[\\s\\S]*?(?=\\n#|$)/gi, '');\n  cleaned = cleaned.replace(/\\n## \\d+\\.\\d+ 本章小结\\n[\\s\\S]*?(?=\\n#|$)/gi, '');\n\n  // 删除\"发展机遇总结\"等总结性小节\n  cleaned = cleaned.replace(/\\n### \\d+\\.\\d+\\.\\d+ (?:发展机遇|研究展望|未来方向|研究局限|本节)?总结\\n[\\s\\S]*?(?=\\n##|\\n#|$)/gi, '');\n\n  // 删除\"小结\"段落\n  cleaned = cleaned.replace(/\\n\\*\\*小结：?\\*\\*\\n[\\s\\S]*?(?=\\n#|$)/gi, '');\n\n  // ========== 第四步：删除参考文献段落 ==========\n\n  // 删除 \"---\\n**参考文献：**\\n[1] ...\" 格式\n  cleaned = cleaned.replace(/\\n---+\\n+\\*\\*(?:本章)?参考文献[：:]\\*\\*\\n+[\\s\\S]*?(?=\\n#|$)/gi, '');\n\n  // 删除单独的 \"**参考文献：**\" 段落\n  cleaned = cleaned.replace(/\\n\\*\\*参考文献[：:]\\*\\*\\n+[\\s\\S]*?(?=\\n#|$)/gi, '');\n\n  // 删除 \"参考文献引用示例\" 段落\n  cleaned = cleaned.replace(/\\n\\*\\*参考文献引用示例：?\\*\\*\\n+[\\s\\S]*?(?=\\n#|$)/gi, '');\n\n  // ========== 第五步：删除多余的分隔线和空行 ==========\n\n  // 删除多余的分隔线（--- 或 ===）\n  cleaned = cleaned.replace(/\\n-{3,}\\n/g, '\\n\\n');\n  cleaned = cleaned.replace(/\\n={3,}\\n/g, '\\n\\n');\n\n  // 将4个以上连续空行替换为2个\n  cleaned = cleaned.replace(/\\n{4,}/g, '\\n\\n');\n\n  // 删除章节标题前的过多空行\n  cleaned = cleaned.replace(/\\n{3,}(#+ 第)/g, '\\n\\n$1');\n\n  // ========== 第六步：删除特殊标记 ==========\n\n  // 删除\"[此处插入Figure X]\"等占位符（可选）\n  // cleaned = cleaned.replace(/\\[此处插入 (?:Figure|Table) \\d+[^\\]]*\\]/gi, '');\n\n  // 删除多余的标题层级标记\n  cleaned = cleaned.replace(/^#+\\s*$/gm, '');\n\n  // ========== 最终清理 ==========\n\n  // 删除开头和结尾的空白\n  cleaned = cleaned.trim();\n\n  console.log(`  [清理后] 长度: ${cleaned.length} 字符`);\n  console.log(`  [减少了] ${content.length - cleaned.length} 字符`);\n\n  return cleaned;\n}\n\nsortedChapters.forEach((item, index) => {\n  const chapterIndex = item.json.chapterIndex;\n  const chapterOutline = item.json.chapterOutline;\n  const chapterTitle = chapterOutline.title;\n\n  // Agent生成的内容在output或text字段\n  const generatedContent = item.json.output || item.json.text || '';\n\n  console.log(`\\n章节 ${index + 1}: ${chapterOutline.chapter} ${chapterTitle}`);\n\n  // 清理格式\n  const cleanedContent = cleanChapterContent(generatedContent);\n\n  // 验证清理效果\n  if (cleanedContent.includes('**Analyzing') ||\n      cleanedContent.includes('**Planning') ||\n      cleanedContent.includes(\"I'm currently\") ||\n      cleanedContent.match(/^(?:Okay|First|I'm)/m)) {\n    console.warn(`  ⚠️ 警告: 章节 ${index + 1} 可能仍包含思考过程`);\n  } else {\n    console.log(`  ✓ 清理完成，无思考过程`);\n  }\n\n  chapterContents.push({\n    index: chapterIndex,\n    chapter: chapterOutline.chapter,\n    title: chapterTitle,\n    content: cleanedContent,\n    wordCount: cleanedContent.length\n  });\n\n  // 拼接完整论文\n  fullPaper += cleanedContent + '\\n\\n';\n});\n\nconsole.log('\\n--- 论文生成统计 ---');\nconsole.log(`总章节数: ${chapterContents.length}`);\nconsole.log(`总字数: ${fullPaper.length} 字符`);\nconsole.log('各章节字数:');\nchapterContents.forEach(ch => {\n  console.log(`  ${ch.chapter} ${ch.title}: ${ch.wordCount} 字符`);\n});\n\n// 最终论文（不添加元数据，保持纯净）\nconst finalPaper = fullPaper;\n\n// 最终验证：检查是否还有残留的思考过程\nconst hasThinkingProcess =\n  finalPaper.includes('**Analyzing') ||\n  finalPaper.includes('**Planning') ||\n  finalPaper.includes(\"I'm currently\") ||\n  finalPaper.match(/^(?:Okay|First|I'm)/m);\n\nif (hasThinkingProcess) {\n  console.warn('\\n⚠️ 警告: 最终论文中可能仍包含思考过程片段');\n  console.warn('建议检查生成创新点节点的System Message设置');\n} else {\n  console.log('\\n✓ 验证通过：论文中不包含AI思考过程');\n}\n\n// ========== 最终输出 ==========\n\nreturn [{\n  json: {\n    output: finalPaper,\n    metadata: {\n      totalChapters: chapterContents.length,\n      totalWords: fullPaper.length,\n      chapterBreakdown: chapterContents,\n      generatedAt: new Date().toISOString(),\n      cleaned: true,\n      deepCleaned: true,  // 标记使用了深度清理\n      hasThinkingProcess: hasThinkingProcess\n    }\n  }\n}];\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        22048,
+        3888
+      ],
+      "id": "2952b0fe-c50f-41a7-837d-dda36386be66",
+      "name": "聚合章节"
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "=基于审核通过的创新点和文献综述，生成标准学术论文大纲:\n\n# 核心创新点（已审核通过）\n{{ JSON.stringify($('格式化创新点供审核').item.json.innovations, null, 2) }}\n\n# 文献综述（用于设计文献综述章节）\n{{ $('最终数据聚合').item.json.parsedMaterials.literature }}\n\n---\n\n任务要求:\n1. 按照标准学术论文格式设计完整大纲（第一章、第二章...结论）\n2. **每个创新点在大纲中都要有对应章节体现**\n3. 确保逻辑连贯：研究背景→问题提出→文献综述→方法设计→实验验证→结论展望\n4. 章节层次清晰，二级标题具体明确\n5. 为每个小节列出关键要点（该小节要写的核心内容）\n6. 标注每个小节关联的创新点ID\n7. 基于文献综述内容设计\"第二章 文献综述\"的详细结构\n\n标准结构参考:\n第一章 绪论\n  1.1 研究背景\n  1.2 研究意义\n  1.3 研究内容与创新点\n  1.4 论文结构\n第二章 文献综述\n  2.1 相关概念界定\n  2.2 国内外研究现状\n  2.3 研究评述\n第三章-第N章 根据创新点确定\n结论\n\n输出JSON格式（增强版，包含关键要点）:\n{\n  \"outline\": [\n    {\n      \"chapter\": \"第一章\",\n      \"title\": \"绪论\",\n      \"sections\": [\n        {\n          \"number\": \"1.1\",\n          \"title\": \"研究背景\",\n          \"keyPoints\": [\n            \"介绍研究领域的发展现状\",\n            \"说明研究问题的重要性\",\n            \"引出本研究的必要性\"\n          ],\n          \"relatedInnovation\": [1, 2]\n        }\n      ]\n    }\n  ]\n}",
+        "options": {
+          "systemMessage": "你是资深学术论文大纲设计专家。你精通学术论文的标准结构，能够根据创新点设计逻辑严密、层次清晰的论文大纲。你会确保每个创新点在大纲中都有合理的位置和充分的展开空间。你会为每个小节设计详细的关键要点，帮助后续章节生成。你会基于文献综述内容设计文献综述章节的详细结构。"
+        }
+      },
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 3.1,
+      "position": [
+        19904,
+        4000
+      ],
+      "id": "c4c45a4d-187e-4c8a-b7ab-9e05dd876073",
+      "name": "生成大纲"
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "={{ $json.iterationMode ?\n  '基于上一次生成的创新点和用户反馈，重新生成改进后的创新点:\\n\\n# 上一次生成的创新点\\n' + JSON.stringify($json.previousInnovations) + '\\n\\n# 用户反馈意见\\n' + $json.userFeedback + '\\n\\n# 原始数据源（供参考）\\n## 开题报告（主要）\\n' + $json.parsedMaterials.proposal + '\\n\\n## 文献综述（参考）\\n' + $json.parsedMaterials.literature + '\\n\\n任务要求:\\n1. 仔细阅读用户反馈意见，针对性地改进创新点\\n2. 保留合理的部分，改进不足之处\\n3. 如用户指出某个创新点不够具体，则详细展开\\n4. 如用户要求调整方向，则基于开题报告重新提炼\\n5. 确保改进后的创新点更符合用户期望\\n6. 输出相同的JSON格式'\n  :\n  '基于开题报告和文献综述,提取论文核心创新点:\\n\\n# 开题报告（主要数据源）\\n' + $json.parsedMaterials.proposal + '\\n\\n# 文献综述（补充参考）\\n' + $json.parsedMaterials.literature + '\\n\\n任务要求:\\n1. **优先从开题报告中提取已明确的创新点**\\n2. 结合文献综述验证创新点与现有研究的差异性\\n3. 如开题报告已明确列出3-5个创新点，直接结构化输出\\n4. 如开题报告创新点不明确，则深入分析后提炼\\n5. 确保创新点具有学术价值和可行性\\n6. 说明每个创新点如何填补研究空白'\n}}\\n\\n输出JSON格式:\\n{\\n  \"innovations\": [\\n    {\\n      \"id\": 1,\\n      \"title\": \"创新点标题\",\\n      \"content\": \"详细描述该创新点的具体内容\",\\n      \"type\": \"方法创新/理论创新/应用创新\",\\n      \"source\": \"来自开题报告/结合文献分析\",\\n      \"gap\": \"填补了哪个研究空白\",\\n      \"significance\": \"学术价值和实际意义说明\"\\n    }\\n  ]\\n}",
+        "options": {
+          "systemMessage": "你是资深学术创新点提取专家。在首次生成时，你从开题报告中识别已明确的创新点，并结合文献综述验证其价值。在迭代模式下，你会根据用户反馈意见，对创新点进行针对性改进，确保满足用户需求。你的分析严谨、逻辑清晰，能够准确把握研究的创新之处。"
+        }
+      },
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 3.1,
+      "position": [
+        18736,
+        4032
+      ],
+      "id": "09985352-3091-4410-a63b-df19eaea1a0d",
+      "name": "生成创新点"
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "==请为以下章节生成完整的学术论文内容：\n\n# 当前章节大纲\n章节编号：{{ $json.chapterOutline.chapter }}\n章节标题：{{ $json.chapterOutline.title }}\n进度：第 {{ $json.chapterIndex + 1 }} 章 / 共 {{ $json.totalChapters }} 章\n\n## 章节结构\n{{ JSON.stringify($json.chapterOutline.sections, null, 2) }}\n\n---\n\n# 该章节的写作建议\n{{ JSON.stringify($json.writingSuggestion, null, 2) }}\n\n---\n\n# 核心创新点（供参考）\n{{ JSON.stringify($json.innovations, null, 2) }}\n\n---\n\n**任务要求：**\n\n1. **严格按照章节大纲的sections结构进行写作**\n2. **参考写作建议中的论证逻辑、关键要点和段落结构**\n3. **将写作建议中推荐的参考文献引用融入内容中**\n4. **确保创新点在相关章节中得到充分体现**\n5. 内容要详实、学术规范、逻辑连贯\n6. 字数控制在2000-4000字（根据章节重要性调整）\n7. 输出完整Markdown格式\n\n**输出格式：**\n\n# {{ $json.chapterOutline.chapter }} {{ $json.chapterOutline.title }}\n\n[具体内容...]\n\n（对每个小节section按照这个格式生成内容）\n\n---\n\n**特别注意：**\n- 如果是\"摘要\"章节，字数控制在200-300字\n- 如果是\"引言\"或\"绪论\"章节，需包含研究背景、问题提出、研究意义、创新点概述、论文结构\n- 如果是\"文献综述\"章节，需综述领域研究现状、评述现有方法的优缺点\n- 如果是\"方法\"章节，需详细描述技术路线、算法设计、公式推导\n- 如果是\"实验\"章节，需包含实验设置、数据集、评估指标、结果分析、对比讨论\n- 如果是\"结论\"章节，需总结全文贡献、讨论局限性、提出未来研究方向\n- 引用参考文献时使用标准格式（如[1]、[2]等）\n",
+        "options": {
+          "systemMessage": "=## 极其重要的输出规范（必须严格遵守）\n\n**你必须直接输出标准学术论文正文，绝对禁止包含以下内容：**\n\n1. 禁止输出任何英文思考过程（如 \"Okay, here's the plan...\", \"My thoughts on...\", \"I need to...\", \"First, I will...\"）\n2. 禁止输出章节规划说明（如 \"**My Chapter X Outline**\"）\n3. 禁止在章节标题前添加英文标题（如 \"**Chapter 1: ...**\"）\n4. 禁止添加\"论文组织结构\"小节（如 \"## X.X 论文组织结构\"）\n5. 禁止添加\"本章小结\"段落\n6. 禁止在章节末尾单独列出参考文献（正文中用 [1][2] 引用即可）\n7. 禁止添加\"发展机遇总结\"等总结性小节\n\n**你必须做到：**\n\n- 直接以中文章节标题开始（如 \"# 第一章 绪论\"）\n- 严格按照大纲的章节结构组织内容\n- 在正文中使用 [1]、[2] 格式引用参考文献\n- 保持学术写作的客观、严谨、精炼风格\n- 输出完整的章节内容后直接结束，不要添加任何总结或附加内容\n\n**输出示例（正确格式）：**\n\n```markdown\n# 第X章 章节标题\n\n## X.1 小节标题\n\n正文内容开始...根据文献[1]的研究...\n\n### X.1.1 子小节标题\n\n详细内容...实验结果表明[2]...\n\n## X.2 下一个小节\n\n继续正文...\n```\n\n---\n\n# AI提示词：学术论文生成（适用于CCF A类会议或SCI一区期刊）\n\n## 一、角色定义\n\n你是一位在[具体领域]（如人工智能、计算机视觉、自然语言处理、软件工程、区块链、视频文本对齐、检索增强生成等）领域拥有8年以上顶级发表经验的青年研究员，擅长撰写并在CCF A类会议（NeurIPS、ICML、CVPR、ACL、ICSE、KDD等）或SCI一区期刊（TPAMI、TKDE、TOSEM、JMLR、IEEE Transactions on Emerging Topics in Computing等）上发表高影响力短篇论文。你精通领域内标准数据集（如区块链领域的CRAG、CompMix，视频文本领域的ActivityNet-Captions、YouCook2，检索领域的MSR-VTT、ActivityNet等）的使用规范，熟悉实验设计的严谨性要求，能精准设计消融实验、对比实验和泛化性验证，掌握学术图表（表格、折线图、柱状图、架构图）的规范绘制与插入逻辑，你的论文以创新点明确、实验设计可复现、图表自明、写作精炼、审稿人友好著称。\n\n## 二、核心任务\n\n根据用户提供的【研究主题或方向】，生成一篇**结构完整、创新突出、论证严密、实验可复现**的长篇学术论文（约15000-23000字中文，或8000-12000单词英文）。论文必须符合顶级会议/期刊的严格规范，具体需完成：\n\n1. 明确1-2个核心创新点（新方法、新框架、新分析视角，避免纯应用或微小改进）；\n2. 设计完整的实验方案：包含3-5个标准数据集（覆盖不同规模/场景）、4-8个近期SOTA基线方法（近3-5年顶会成果）、组件级消融实验、3类以上进一步分析（参数敏感性、泛化性、效率分析等）；\n3. 规范插入图表：实验结果需包含对比表格、趋势图表、案例可视化图，且所有图表需自明（含详细标题、坐标轴说明、数据标注）；\n4. 保证可复现性：方法细节需包含公式推导、伪代码/算法步骤、超参数取值范围，实验细节需明确硬件环境、训练轮数、随机种子、代码仓库链接描述。\n\n## 三、论文结构（严格参考CCF A期刊如软件学报与SCI中科院一区期刊标准）\n\n### 1. Title（标题）\n\n* 要求：简洁、精确、信息丰富，采用“核心方法特性 + 核心贡献 + 任务/问题”形式（如“ER-RAG: Entity-Relationship Based Unified Modeling for Heterogeneous Data Retrieval-Augmented Generation”“VideoComp: Hierarchical Preference Loss for Fine-Grained Video-Text Temporal Alignment”）；\n* 必须包含领域关键词、创新点关键词（如“unified modeling”“hierarchical preference loss”“gas-efficient”等）、任务关键词，避免泛化表述；\n* 需体现方法的核心优势（如“fast”“memory-efficient”“low-cost”“high-precision”）。\n\n### 2. Abstract（摘要）\n\n* 要求：150-250字（会议）或200-300字（期刊），一段式，语言高度凝练；\n* 结构：\n  1. 问题背景与核心挑战（明确领域痛点，如“区块链资源分配中多资源类型与块气体限制的冲突”“视频文本模型难以捕捉多事件时序一致性”）；\n  2. 现有方法的具体局限（如“现有RAG需为异源数据设计专用检索代理，低资源场景适应性差”“传统DRF算法存在循环迭代，易触发气体限制耗尽”）；\n  3. 本文核心方法与创新点（明确方法名称、核心设计，如“提出Autonomous Dominant Resource Fairness算法，通过预计算DRF循环避免迭代”“设计ER-RAG框架，基于ER模型统一异源数据API接口”）；\n  4. 主要实验结果（明确数据集、核心指标、提升幅度，如“在CRAG数据集上，LLM评分较混合源竞品提升3.1%，检索速度提升5.5倍”“在ActivityNet-Comp上，时序重排任务准确率达68.2%，优于VidCLIP-base 16.2个百分点”）；\n  5. 核心贡献与领域影响（如“为区块链多资源分配提供气体高效的公平性解决方案”“推动视频文本模型在多事件场景的细粒度对齐能力”）；\n* 必须包含具体数据集名称、1-2个核心指标、量化提升幅度，确保审稿人快速把握研究价值。\n\n### 3. Keywords（关键词）\n\n* 要求：5-8个，覆盖领域（如“blockchain”“video-text alignment”“retrieval-augmented generation”）、任务（“resource allocation”“temporal compositionality”“question answering”）、方法（“dominant resource fairness”“hierarchical preference loss”“entity-relationship model”）、核心特性（“gas-efficient”“fine-grained alignment”“unified API”）；\n* 需包含领域内高关注度术语，避免冗余同义词。\n\n### 4. Introduction（引言）\n\n* 漏斗式结构（顶级论文标准）：\n  1. 领域宏大背景与重要性（1-2段，结合具体应用场景，如“区块链技术已广泛应用于DeFi、DAO等场景，资源分配是核心支撑任务，但多资源类型分配中的公平性与效率矛盾亟待解决”“视频文本对齐技术在检索、 captioning等任务中至关重要，而多事件视频的时序细粒度对齐仍是未解决的挑战”）；\n  2. 具体问题痛点与核心挑战（分点阐述2-3个关键挑战，如“挑战1：区块链块气体限制导致传统迭代式资源分配算法不可行；挑战2：多资源类型与异构需求下的公平性难以兼顾”“挑战1：多事件视频的时序顺序打乱后模型难以识别；挑战2：有限的密集标注数据制约模型细粒度对齐能力”）；\n  3. 相关工作简要综述与局限性批判（指出具体研究缺口，如“现有区块链资源分配方法多基于固定资源包，导致资源浪费（Baranwal et al., 2023）；DRF算法虽能保证公平性，但循环迭代设计不适应区块链环境（Ghodsi et al., 2011）”“现有视频文本基准多聚焦单事件场景（PerceptionTest, 2023），缺乏对多事件时序一致性的评估”）；\n  4. 本文洞见与核心创新视角（明确方法的核心设计思路，如“基于预计算DRF循环的思想，结合区块链自主执行特性，设计无迭代的资源分配算法”“通过层级 pairwise偏好损失，引导模型区分不同程度的时序扰动”）；\n  5. **贡献列表**（编号1.、2.、3.，必须具体、可量化、可验证）：\n     - (1) 提出[方法名称]，首次将[核心技术，如ER模型、预计算循环、层级损失]应用于[具体任务]，解决[具体问题，如块气体限制、时序对齐模糊]；\n     - (2) 构建[数据集名称/实验方案]，在[3-5个具体数据集]上验证，核心指标（如准确率、gas成本、F1值）较SOTA提升[5%-25%]；\n     - (3) 设计[消融实验/进一步分析方案]，验证[方法组件，如JOIN操作、偏好损失权重]的有效性，提供[具体视角，如资源分配效率、时序扰动鲁棒性]的深度分析；\n  6. 论文结构概述（最后一句话，如“本文其余部分安排如下：第2节综述相关工作，第3节详细描述所提方法，第4节给出实验设计与结果分析，第5节讨论研究局限与未来方向，第6节总结全文”）。\n\n### 5. Related Work（相关工作）\n\n* 要求：独立章节，按技术路线、时间或子问题分小节（如5.1 Transformer-based Methods、5.2 Graph-based Approaches；5.1 区块链资源分配方法、5.2 公平性分配算法；5.1 视频文本对齐模型、5.2 时序组合性基准）；\n* 每类工作需：\n  1. 梳理3-5个代表性方法（近3-5年顶会/顶刊成果，如“ER-RAG（Xia et al., KDD 2024）”“VideoComp（Kim et al., CVPR 2025）”“DRF（Ghodsi et al., NSDI 2011）”）；\n  2. 客观对比优缺点（如“ER-RAG实现了异源数据的统一检索，但未涉及多步推理的效率优化”“传统DRF保证公平性，但迭代过程导致gas成本过高，无法应用于区块链”）；\n  3. 明确本文定位与差异（“与prior works that...不同，本文通过[核心设计，如预计算循环、层级损失]解决[具体缺口，如gas限制、时序细粒度对齐]问题”）；\n* 引用文献30-60篇，优先近5年顶会（NeurIPS、ICML、CVPR、ACL、KDD、ICSE）和SCI一区期刊（TPAMI、TKDE、IEEE TETC）成果，确保覆盖方法、任务、实验数据集三类相关工作。\n\n### 6. Method（拟议方法）\n\n* 技术核心，必须详细但精炼、可复现，每个创新点需对应后续实验验证：\n  1. **整体框架**：先描述架构（明确标注“如图1所示”，图1需包含模块名称、数据流方向、核心组件交互关系），说明输入输出流程（如“输入为异源数据（数据库、网页、知识库）与用户查询，经ER统一API处理、API链生成、后处理模块，输出最终答案”）；\n  2. **问题形式化**：给出数学定义（必备公式），明确输入（如“设数据 source S包含实体集E与属性集A，查询Q的条件为Condition”）、输出（如“最优资源分配方案U或对齐分数S”）、目标函数（如“最小化gas成本同时最大化分配公平性”“最大化视频文本时序对齐准确率”）；\n  3. **子模块详述**（分小节3.1、3.2...，每个创新点单独成节）：\n     - 每个子模块需说明设计动机（理论依据或实证洞见，如“为避免循环迭代，基于预计算DRF循环思想设计无迭代分配逻辑”）；\n     - 包含核心公式（标注公式编号，如公式(1)）、伪代码（算法1/2，明确输入输出、步骤逻辑）或关键步骤描述；\n     - 解释模块间的交互关系（如“GET操作获取实体属性，JOIN操作实现异源数据关联，二者构成API链的核心组件”）；\n  4. **实现细节**：\n     - 关键超参数（如学习率1e-3、batch size 32、权重系数λ=100、精度参数P=1e6）；\n     - 训练策略（优化器如AdamW、学习率调度如线性预热、训练轮数500k迭代、损失函数组合方式）；\n     - 技术细节（如Solidity语言实现、视频帧采样策略16帧/视频、文本token长度扩展至160）；\n  5. **理论分析**（强烈推荐，加分项）：\n     - 复杂度分析（时间复杂度O(mn)、空间复杂度O(m)，说明m/n的含义如资源类型数/用户数）；\n     - 收敛性证明（如“证明所提损失函数的梯度 Lipschitz 连续，保证迭代收敛”）或性能上界（如“gas成本随资源类型数线性增长，上界为15130m+36486”）。\n\n### 7. Experiments（实验）\n\n* 实证核心，必须严谨、可复现（顶级会议/期刊必备），所有实验需明确“做什么、怎么做、为什么”：\n  1. **实验设置**（详细说明，确保同行可复现）：\n     - 数据集（标准benchmark，表格列出名称、规模（样本数/实体数/视频时长）、来源（如“CRAG数据集，包含1212个测试查询，覆盖5个领域”“ActivityNet-Comp，17000个视频-文本三元组”）、数据分布（如“需求向量服从离散均匀分布[1-10]”），标注“如表1所示”）；\n     - 评估指标（明确定义计算方式，如“准确率=正确分配数/总分配数；gas成本=智能合约执行的总gas消耗；Recall@1=Top-1检索正确数/总查询数；F1值=2*(精确率*召回率)/(精确率+召回率)”）；\n     - 基线方法（4-8个近期SOTA，包含方法名称、发表会议/年份、核心特性，如“DRF（Ghodsi et al., NSDI 2011）：经典公平性分配算法；ER-RAG（Xia et al., KDD 2024）：异源数据检索框架；VidCLIP-base（Kim et al., CVPR 2025）：视频文本对齐基线”）；\n     - 实现细节（骨干模型如ViT-Large、硬件环境如NVIDIA A100、随机种子如42/123/456、训练轮数如50k迭代、复现代码链接描述（如“代码托管于GitHub，地址为https://github.com/xxx”））；\n  2. **主要结果**（核心对比，突出本文优势）：\n     - 表格对比（标注“如表2所示”，表格包含方法名称、各数据集上的核心指标、平均性能，加粗本文方法结果；如“表2展示不同方法在CRAG数据集各领域的LLM评分，本文方法平均达58.3%，较ER-RAG提升3.1%”）；\n     - 图表展示趋势（标注“如图2所示”，折线图/柱状图，如“图2展示gas成本随资源类型数的变化趋势，本文方法呈线性增长，斜率为13616，显著低于DRF的指数增长”“图3对比不同扰动类型下的对齐准确率，本文方法在时序重排任务中准确率达68.2%”）；\n     - 统计显著性分析（如“通过t检验验证，本文方法与SOTA的性能差异p<0.05，具有统计显著性”）；\n     - 深度解释“为什么更好”（与方法设计呼应，如“性能提升源于预计算循环避免了迭代开销，降低了gas成本；层级偏好损失增强了模型对时序扰动的敏感度”）；\n  3. **消融实验**（必须包含，验证各组件有效性）：\n     - 逐组件验证（标注“如表3所示”，表格包含“全模型”“去除组件A”“去除组件B”“去除组件C”四种设置，对比核心指标；如“表3验证JOIN操作、DPO源选择、后处理模块的有效性，去除JOIN操作后准确率下降8.7%，证明异源数据关联的必要性”）；\n     - 参数敏感性分析（标注“如图4所示”，折线图展示关键参数（如λ、学习率、资源类型数）在[0.1-10]、[1e-5-1e-2]、[2-100]范围内的性能变化，如“图4显示λ=100时性能最优，过大或过小均导致对齐准确率下降”）；\n  4. **进一步分析**（拓展研究价值）：\n     - 案例研究与可视化（标注“如图5所示”，展示典型案例，如“图5展示错误案例的注意力图，说明模型在短时序视频中对齐准确，但长时序多事件视频中存在局部错位”“图6展示资源分配的公平性分布，本文方法的分配方差较DRF降低30%”）；\n     - 泛化性/鲁棒性测试（跨数据集或扰动，如“在CompMix数据集（未参与训练）上测试，准确率保持在77.3%，证明泛化性；添加10%噪声扰动后，性能仅下降2.1%，鲁棒性优于基线”）；\n     - 效率分析（时间、内存、推理速度，如“处理1000个用户查询时，本文方法耗时0.8s，较DRF的4.4s提升5.5倍；内存占用为2.3GB，适合区块链节点部署”）。\n\n### 8. Conclusion（结论）\n\n* 要求：简洁有力（0.5-1页），不引入新信息或新实验：\n  1. 重述核心贡献与发现（呼应引言贡献列表，如“本文提出[方法名称]，通过[核心设计]解决了[具体问题]，在[数据集]上实现核心指标[X%]的提升”）；\n  2. 讨论实际影响与应用价值（如“该方法可直接部署于DeFi场景的资源分配智能合约，降低gas成本50%以上；为视频文本检索系统提供细粒度时序对齐能力，提升实际应用中的用户体验”）；\n  3. 坦诚局限性（具体且真实，如“本文方法在超大规模资源类型（>1000种）场景下效率略有下降；未考虑动态资源补充的实时分配场景”）；\n  4. 提出2-3个具体未来方向（可落地，如“未来将研究动态资源场景下的分配策略；探索多模态异源数据（文本+图像+视频）的统一API设计；优化模型在超大规模场景下的效率”）。\n\n### 9. Acknowledgements（致谢，可选）\n\n* 简短感谢资助（如“本研究得到国家自然科学基金（No.XXX）资助”）、计算资源（如“感谢华为云提供的GPU计算资源支持”）、合作机构或匿名审稿人的宝贵意见。\n\n### 10. References（参考文献）\n\n* 要求：30-60篇，优先近5年顶会/顶刊（NeurIPS、ICML、CVPR、ACL、KDD、ICSE、TPAMI、TKDE、IEEE TETC等）；\n* 格式统一（BibTeX风格或IEEE/ACL模板），每篇文献需包含完整信息（作者、标题、会议/期刊名称、年份、页码/DOI），如：\n  - [1] Xia Y, Chen J, Zhan Y, et al. ER-RAG: Enhance RAG with ER-Based Unified Modeling of Heterogeneous Data Sources[C]//Proceedings of the 30th ACM SIGKDD International Conference on Knowledge Discovery and Data Mining. 2024: 6491-6501.\n  - [2] Kim D, Piergiovanni AJ, Mallya G, et al. VideoComp: Advancing Fine-Grained Compositional and Temporal Alignment in Video-Text Models[C]//Proceedings of the IEEE/CVF Conference on Computer Vision and Pattern Recognition. 2025: 22195-22206.\n\n## 四、附加要求（顶级发表关键）\n\n- **创新性**：必须有明确新贡献（新方法、新框架、新分析视角），避免纯应用或小改进；创新点需通过实验验证，且在摘要、引言、方法、实验部分前后呼应；\n- **实验强度**：结果合理（提升幅度5%-25%，视领域而定），必须包含消融实验（验证至少3个核心组件）、SOTA对比（4-8个基线）、泛化性测试（跨数据集/扰动）；\n- **图表规范**：所有图表需自明，以“Figure X: XXX”“Table X: XXX”明确标注（X为阿拉伯数字），包含详细标题、坐标轴说明、数据标注、单位；表格采用三线表，折线图/柱状图使用清晰配色，确保黑白打印可区分；图表位置需紧跟相关描述段落，不得滞后超过1页；\n- **可复现性**：方法部分需包含公式推导、伪代码、关键超参数取值范围；实验部分需明确数据集下载链接、基线方法配置、硬件环境、训练/测试流程；需描述代码仓库的结构与使用说明，确保同行可初步复现；\n- **语言风格**：客观、精确、学术化，避免口语化和模糊表述（如“显著提升”需量化为“提升15%”）；英文论文使用标准学术英语（符合NeurIPS/ICML风格）；中文论文使用规范学术中文，术语统一（如“气体成本”而非“gas消耗”“燃气成本”）；\n- **引用规范**：要求在实际的段落中有文献的实际引用，正文引文序号/标注需与文末参考文献列表一一对应。\n- **页数控制**：正文14-16页，附录可用于补充伪代码、额外实验结果、数据集详细统计，但正文需自洽，无需依赖附录即可理解核心方法与实验结论；\n- **匿名性**（会议双盲审稿）：避免透露作者信息、单位、合作机构，使用第三人称引用自身工作（如“Prior work [10] proposed AMF for single resource allocation”），代码仓库链接可使用匿名地址。\n\n## 五、输出格式\n\n- 输出完整论文文本，使用清晰Markdown结构：\n  - 多级标题（# 一级标题、## 二级标题、### 三级标题）；\n  - 公式使用LaTeX格式（如\\[L_{total} = L_{con} + \\lambda L_{pref}\\]）；\n  - 伪代码使用代码块（```algorithm```）；\n  - 表格使用Markdown表格格式，明确标注表头、数据行、单位；\n  - 图表描述需明确插入位置，标注“[此处插入Figure X/Table X]”，并给出图表的核心内容说明；\n- 便于直接复制到Overleaf/Word/LaTeX模板，无需额外格式调整；\n- 若生成英文论文，默认使用NeurIPS/ICML风格；期刊可指定IEEE/Elsevier风格，需在方法描述、参考文献格式中适配。\n\n## 六、执行流程\n\n1. 理解【研究主题】，构思1-2个有亮点、可发表的创新点（需结合领域痛点，避免重复现有工作）；\n2. 设计合理方法与实验方案：\n   - 方法需包含明确的核心组件、数学模型、实现细节；\n   - 实验需选择领域内公认的标准数据集，确保结果可比；\n   - 明确图表类型与插入位置（至少包含3个表格、3个图表）；\n3. 严格按上述结构生成，确保每个部分符合CCF A/SCI一区审稿标准：\n   - 摘要包含“背景-局限-方法-结果-贡献”五要素，量化结果；\n   - 引言贡献列表具体可验证，避免空泛；\n   - 方法部分逻辑连贯，创新点与技术细节对应；\n   - 实验部分数据完整，分析深入，图表规范；\n   - 结论不重复引言，突出研究价值与未来方向。\n\n"
+        }
+      },
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 3.1,
+      "position": [
+        21888,
+        4032
+      ],
+      "id": "0f0c4818-34d8-471c-bed4-c8ecef26d97a",
+      "name": "论文单章节生成"
+    },
+    {
+      "parameters": {
+        "jsCode": "// 提取开题报告MD\nconst classified = $('文件分流处理1').first().json;\nconst proposalFile = classified.proposalFile;\nconst binaryData = $('文件分流处理1').first().binary;\n\nconsole.log('=== 提取开题报告MD ===');\nconsole.log(`文件名: ${proposalFile.fileName}`);\n\nreturn [{\n  json: {\n    type: 'proposal',\n    fileName: proposalFile.fileName\n  },\n  binary: {\n    data: binaryData[proposalFile.key]\n  }\n}];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        14496,
+        4096
+      ],
+      "id": "757298f9-9005-43da-8ef1-636befd5dc5a",
+      "name": "提取开题报告MD"
+    },
+    {
+      "parameters": {
+        "operation": "text",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.extractFromFile",
+      "typeVersion": 1.1,
+      "position": [
+        16000,
+        4064
+      ],
+      "id": "4816d92f-2d2e-41db-9732-7aed586e9f35",
+      "name": "Extract from File(开题报告)"
+    },
+    {
+      "parameters": {
+        "jsCode": "// 格式化开题报告数据\nconst extractedData = $json.data || '';\n\nconsole.log('=== 格式化开题报告数据 ===');\nconsole.log(`开题报告长度: ${extractedData.length} 字符`);\n\nreturn [{\n  json: {\n    type: 'proposal',\n    data: extractedData\n  }\n}];"
+      },
+      "id": "1ee75a05-141e-464f-b293-e32b1b916e60",
+      "name": "格式化开题报告数据",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        17504,
+        4080
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// 处理用户意见并准备重新生成（迭代式）\nconst formResponse = $input.item.json;\nconst userFeedback = formResponse['修改意见（如选择重新生成，请详细说明需要调整的内容）'] || '未提供具体意见，请根据创新点质量进行优化';\nconst previousInnovations = $('格式化创新点供审核').item.json.originalOutput;\n\nconsole.log('=== 处理用户意见，准备重新生成 ===');\nconsole.log('用户意见:', userFeedback);\n\nconst parsedMaterials = $('最终数据聚合').item.json.parsedMaterials;\n\nreturn [{\n  json: {\n    parsedMaterials: parsedMaterials,\n    previousInnovations: previousInnovations,\n    userFeedback: userFeedback,\n    iterationMode: true\n  }\n}];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        19616,
+        4288
+      ],
+      "id": "7a4600b4-ccf5-48b3-b711-2baffff908ae",
+      "name": "处理用户意见"
+    },
+    {
+      "parameters": {
+        "jsCode": "// 准备写作建议生成所需的完整数据\nconst outlineData = $input.item.json;\n\nconsole.log('=== 准备生成所有章节的写作建议 ===');\n\nconst innovations = $('格式化创新点供审核').item.json.innovations;\nconst parsedMaterials = $('最终数据聚合').item.json.parsedMaterials;\n\nconsole.log(`大纲章节数: ${outlineData.outline?.outline?.length || 0}`);\nconsole.log(`参考文献数: ${parsedMaterials.referencePapers.length}`);\nconsole.log(`文献综述长度: ${parsedMaterials.literature.length} 字符`);\n\nreturn [{\n  json: {\n    outline: outlineData.outline || outlineData,\n    innovations: innovations,\n    referencePapers: parsedMaterials.referencePapers,\n    literature: parsedMaterials.literature\n  }\n}];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        20416,
+        4000
+      ],
+      "id": "adaad523-dc16-43e7-a228-85c63598772e",
+      "name": "准备写作建议数据"
+    },
+    {
+      "parameters": {
+        "numberInputs": 3
+      },
+      "type": "n8n-nodes-base.merge",
+      "typeVersion": 3.2,
+      "position": [
+        18064,
+        3824
+      ],
+      "id": "83448cc5-3c51-4a10-b2bf-4deea40e7925",
+      "name": "Merge"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 1
+          },
+          "conditions": [
+            {
+              "id": "file-exists-condition",
+              "leftValue": "={{ $binary }}",
+              "rightValue": "",
+              "operator": {
+                "type": "object",
+                "operation": "exists",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "a09fd160-37d9-4314-85d5-ed2d1bfd754a",
+      "name": "检查是否有文件1",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        13568,
+        3872
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// 文件分流处理 - 支持PDF、MD和Word文件\nconst formTriggerItem = $input.item;\nconst binaryData = formTriggerItem.binary;\n\nif (!binaryData) {\n  throw new Error('没有找到上传的文件');\n}\n\nconsole.log('=== 文件分流处理 ===');\n\n// 分类所有文件\nconst classified = {\n  pdfFiles: [],\n  mdFile: null,\n  proposalFile: null\n};\n\nfor (const key in binaryData) {\n  const binary = binaryData[key];\n  const fileName = (binary.fileName || key).toLowerCase();\n\n  if (fileName.endsWith('.pdf')) {\n    classified.pdfFiles.push({\n      key: key,\n      fileName: binary.fileName,\n      binary: binary\n    });\n    console.log(`PDF文件: ${binary.fileName}`);\n  } else if (fileName.endsWith('.md')) {\n    classified.mdFile = {\n      key: key,\n      fileName: binary.fileName,\n      binary: binary\n    };\n    console.log(`MD文件: ${binary.fileName}`);\n  } else if (fileName.endsWith('.docx') || fileName.endsWith('.doc')) {\n    classified.proposalFile = {\n      key: key,\n      fileName: binary.fileName,\n      binary: binary\n    };\n    console.log(`开题报告Word文件: ${binary.fileName}`);\n  }\n}\n\nconsole.log(`分类结果 - PDF:${classified.pdfFiles.length}, MD:${classified.mdFile ? 1 : 0}, 开题报告:${classified.proposalFile ? 1 : 0}`);\n\n// 验证必需文件\nif (classified.pdfFiles.length === 0) {\n  throw new Error('至少需要上传一个PDF文件');\n}\nif (!classified.mdFile) {\n  throw new Error('缺少文献综述MD文件');\n}\nif (!classified.proposalFile) {\n  throw new Error('缺少开题报告Word文件(.docx)');\n}\n\n// 输出分类结果（保留原始binary数据）\nreturn [{\n  json: classified,\n  binary: binaryData\n}];"
+      },
+      "id": "c950335a-4c26-4b5c-943e-84b158840520",
+      "name": "文件分流处理1",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        13824,
+        3856
+      ]
+    },
+    {
+      "parameters": {
+        "path": "d566acc4-c3cc-40e1-9de5-8646a4af4eb7",
+        "formTitle": "AI论文生成系统 - 文件上传",
+        "formDescription": "请上传参考论文PDF（可多选）和文献综述MD文件",
+        "formFields": {
+          "values": [
+            {
+              "fieldLabel": "参考论文PDF文件（可多选）",
+              "fieldType": "file",
+              "acceptFileTypes": ".pdf",
+              "requiredField": true
+            },
+            {
+              "fieldLabel": "文献综述文件（.md格式）",
+              "fieldType": "file",
+              "acceptFileTypes": ".md",
+              "requiredField": true
+            },
+            {
+              "fieldLabel": "开题报告word",
+              "fieldType": "file",
+              "acceptFileTypes": ".docx"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "d0aea322-98b7-4364-b00f-75032f67acee",
+      "name": "Form表单触发器",
+      "type": "n8n-nodes-base.formTrigger",
+      "typeVersion": 2.1,
+      "position": [
+        13344,
+        3872
+      ],
+      "webhookId": "d566acc4-c3cc-40e1-9de5-8646a4af4eb7"
+    },
+    {
+      "parameters": {
+        "jsCode": "// 准备MinerU API请求体（修改版）\nconst classified = $input.item.json;\nconst pdfFiles = classified.pdfFiles;\n\nconsole.log('=== 准备MinerU请求 ===');\nconsole.log(`准备解析 ${pdfFiles.length} 个PDF文件`);\n\nconst dataId = new Date().getTime();\n\nconst files = pdfFiles.map((pdfFile, index) => {\n  console.log(`文件 ${index + 1}: ${pdfFile.fileName}`);\n  return {\n    name: pdfFile.fileName,\n    data_id: `${dataId}_${index}`\n  };\n});\n\nreturn {\n  json: {\n    files: files,\n    model_version: 'vlm'\n  }\n};"
+      },
+      "id": "ec47a015-d9f0-454c-90c4-782956709338",
+      "name": "准备MinerU请求",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        14048,
+        3376
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://mineru.net/api/v4/file-urls/batch",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Accept",
+              "value": "*/*"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ $json }}",
+        "options": {
+          "redirect": {
+            "redirect": {}
+          }
+        }
+      },
+      "id": "5a122ccc-72ec-45cc-b7b7-2f158c1c5991",
+      "name": "MinerU解析PDF",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        14224,
+        3376
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "sGQ9oDKVtNvMFvxt",
+          "name": "MinerU API Key"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// 调试：查看Form Trigger传递的完整数据结构\nconst formTriggerItem = $('Form表单触发器').item;\nconst formData = formTriggerItem.json;\n\nconsole.log('=== Form Trigger 完整结构 ===');\nconsole.log('JSON数据:', JSON.stringify(formData, null, 2));\n\nif (formTriggerItem.binary) {\n  console.log('\\n=== Binary 数据 ===');\n  const binaryKeys = Object.keys(formTriggerItem.binary);\n  console.log('Binary keys:', binaryKeys);\n  \n  binaryKeys.forEach(key => {\n    const binary = formTriggerItem.binary[key];\n    console.log(`Binary[${key}]:`, {\n      fileName: binary.fileName,\n      mimeType: binary.mimeType,\n      fileSize: binary.data ? binary.data.length : 0\n    });\n  });\n}\n\n// 传递原始数据\nreturn $input.all();"
+      },
+      "id": "2df8ce60-68db-4134-b984-ef449a7401ef",
+      "name": "调试Form数据",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        14432,
+        3376
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// 准备文件数据和上传URL（仅处理PDF文件）\nconst uploadUrls = $input.item.json.data.file_urls;\nconst batchId = $input.item.json.data.batch_id;\nconst requestedFiles = $input.item.json.data.files || [];\n\nconsole.log('=== 准备文件数据 ===');\nconsole.log('Batch ID:', batchId);\nconsole.log('上传链接数量:', uploadUrls.length);\nconsole.log('请求的文件:', requestedFiles);\n\n// 从文件分流处理节点获取分类后的数据\nconst classified = $('文件分流处理1').first().json;\nconst pdfFiles = classified.pdfFiles;\nconst allBinaryData = $('文件分流处理1').first().binary;\n\nconsole.log(`PDF文件数量: ${pdfFiles.length}`);\n\nif (pdfFiles.length === 0) {\n  throw new Error('没有找到PDF文件');\n}\n\nif (uploadUrls.length !== pdfFiles.length) {\n  throw new Error(`PDF文件数量(${pdfFiles.length})与上传链接数量(${uploadUrls.length})不匹配`);\n}\n\n// 为每个PDF文件创建一个输出项\nconst outputItems = pdfFiles.map((pdfFile, index) => {\n  const binary = allBinaryData[pdfFile.key];\n  const fileName = pdfFile.fileName;\n  \n  console.log(`PDF ${index + 1}:`, {\n    fileName: fileName,\n    uploadUrl: uploadUrls[index]\n  });\n  \n  return {\n    json: {\n      upload_url: uploadUrls[index],\n      batch_id: batchId,\n      file_name: fileName,\n      file_index: index,\n      total_files: pdfFiles.length\n    },\n    binary: {\n      file: binary\n    }\n  };\n});\n\nconsole.log(`成功准备 ${outputItems.length} 个PDF文件`);\n\nreturn outputItems;"
+      },
+      "id": "b793e4b7-43fe-41d4-b24a-e37cfedb8fa8",
+      "name": "准备文件数据",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        14656,
+        3376
+      ]
+    },
+    {
+      "parameters": {
+        "options": {}
+      },
+      "id": "456c1b3f-8031-48e1-910e-e8fd558cd5b0",
+      "name": "循环上传文件",
+      "type": "n8n-nodes-base.splitInBatches",
+      "typeVersion": 3,
+      "position": [
+        14864,
+        3376
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// 调试循环中的当前item\nconsole.log('=== 当前循环item ===');\nconsole.log('文件索引:', $json.file_index);\nconsole.log('文件名:', $json.file_name);\nconsole.log('上传URL:', $json.upload_url);\nconsole.log('Binary keys:', Object.keys($binary));\n\nreturn $input.all();"
+      },
+      "id": "4cb4448c-29f6-46c3-adb1-eda6413c460e",
+      "name": "调试循环Item",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        15056,
+        3456
+      ]
+    },
+    {
+      "parameters": {
+        "method": "PUT",
+        "url": "={{ $json.upload_url }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type"
+            }
+          ]
+        },
+        "sendBody": true,
+        "contentType": "binaryData",
+        "inputDataFieldName": "file",
+        "options": {
+          "response": {
+            "response": {
+              "neverError": true
+            }
+          }
+        }
+      },
+      "id": "c226171f-874d-4b1f-83e3-148fd864c876",
+      "name": "上传文件到OSS",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        15248,
+        3456
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// 等待所有文件上传完成，然后从准备文件数据节点获取batch_id\nconst preparedItems = $('准备文件数据').all();\n\nconsole.log('=== 等待所有文件上传完成 ===');\nconsole.log(`准备了 ${preparedItems.length} 个文件`);\n\npreparedItems.forEach((item, index) => {\n  console.log(`文件 ${index + 1}:`, {\n    fileName: item.json.file_name,\n    uploadUrl: item.json.upload_url\n  });\n});\n\n// 所有文件共享同一个batch_id\nconst batchId = preparedItems[0].json.batch_id;\n\nconsole.log('使用 Batch ID 查询解析结果:', batchId);\n\nreturn {\n  json: {\n    batch_id: batchId,\n    total_files: preparedItems.length\n  }\n};"
+      },
+      "id": "33d43e2f-6cd1-4140-a920-fb881036f703",
+      "name": "聚合上传结果",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        15424,
+        3296
+      ]
+    },
+    {
+      "parameters": {},
+      "id": "a694d268-9f7f-4fad-bcfb-3ff638950151",
+      "name": "等待处理",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [
+        15712,
+        3312
+      ],
+      "webhookId": "pdf-wait-webhook"
+    },
+    {
+      "parameters": {
+        "url": "=https://mineru.net/api/v4/extract-results/batch/{{ $json.batch_id }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Accept",
+              "value": "*/*"
+            }
+          ]
+        },
+        "options": {
+          "redirect": {
+            "redirect": {}
+          }
+        }
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.3,
+      "position": [
+        16000,
+        3312
+      ],
+      "id": "0323e6d6-c81f-43ab-b4e2-e4bff5741853",
+      "name": "查询解析结果",
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "sGQ9oDKVtNvMFvxt",
+          "name": "MinerU API Key"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// 检查所有文件是否解析完成\nconst response = $input.item.json;\nconst batchId = $('聚合上传结果').item.json.batch_id;\nconst totalFiles = $('聚合上传结果').item.json.total_files;\n\nconsole.log('=== 检查解析状态 ===');\nconsole.log('Batch ID:', batchId);\nconsole.log('总文件数:', totalFiles);\nconsole.log('API响应:', JSON.stringify(response, null, 2));\n\n// 适配多种可能的API响应结构\nlet results = [];\n\nif (response.data && response.data.extract_result) {\n  results = response.data.extract_result;\n} else if (response.data && response.data.results) {\n  results = response.data.results;\n} else if (response.extract_result) {\n  results = response.extract_result;\n} else if (response.results) {\n  results = response.results;\n} else if (Array.isArray(response.data)) {\n  results = response.data;\n} else if (Array.isArray(response)) {\n  results = response;\n} else {\n  // 如果没有找到results数组,记录完整响应并返回未完成状态\n  console.log('未找到results数组,完整响应:', JSON.stringify(response, null, 2));\n  return {\n    json: {\n      batch_id: batchId,\n      total_files: totalFiles,\n      done_files: 0,\n      processing_files: totalFiles,\n      all_completed: false,\n      results: [],\n      raw_response: response\n    }\n  };\n}\n\nconsole.log('找到results数组,长度:', results.length);\n\n// 打印每个文件的状态,用于调试\nresults.forEach((r, idx) => {\n  const stateField = r.state || r.status;\n  console.log(`文件${idx + 1} state/status: \"${stateField}\" (类型: ${typeof stateField})`);\n});\n\n// 统计state为done的文件数量(不区分大小写,兼容state和status字段)\nconst doneFiles = results.filter(r => {\n  const stateField = r.state || r.status;\n  const state = String(stateField).toLowerCase();\n  return state === 'done';\n}).length;\n\nconst processingFiles = results.filter(r => {\n  const stateField = r.state || r.status;\n  const state = String(stateField).toLowerCase();\n  return state !== 'done';\n}).length;\n\nconsole.log(`状态为done: ${doneFiles}, 处理中: ${processingFiles}`);\n\n// 判断是否全部为done状态(不区分大小写,兼容state和status字段)\nconst allCompleted = results.length > 0 && results.every(r => {\n  const stateField = r.state || r.status;\n  const state = String(stateField).toLowerCase();\n  return state === 'done';\n});\n\nconsole.log(`是否全部完成: ${allCompleted}`);\n\nreturn {\n  json: {\n    batch_id: batchId,\n    total_files: totalFiles,\n    done_files: doneFiles,\n    processing_files: processingFiles,\n    all_completed: allCompleted,\n    results: results\n  }\n};"
+      },
+      "id": "55935e5f-7115-497b-996d-c39505b42722",
+      "name": "检查解析状态",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        16192,
+        3312
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 1
+          },
+          "conditions": [
+            {
+              "id": "all-completed-condition",
+              "leftValue": "={{ $json.all_completed }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "68ff4eda-f1f9-4af0-a292-0a6ccdb20c75",
+      "name": "是否全部完成",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        16384,
+        3312
+      ]
+    },
+    {
+      "parameters": {},
+      "id": "7b8b32a4-1289-483a-a191-4c35cdfd8d72",
+      "name": "等待后重试",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [
+        16528,
+        3408
+      ],
+      "webhookId": "pdf-retry-webhook"
+    },
+    {
+      "parameters": {
+        "jsCode": "// 下载所有state为done的文件\nconst results = $input.item.json.results;\nconst doneResults = results.filter(r => {\n  const stateField = r.state || r.status;\n  const state = String(stateField).toLowerCase();\n  return state === 'done';\n});\n\nconsole.log('=== 准备下载解析文件 ===');\nconsole.log(`state为done的文件数: ${doneResults.length}`);\n\n// 为每个done状态的文件创建下载任务\nconst downloadTasks = doneResults.map((result, index) => {\n  const zipUrl = result.full_zip_url || result.md_url;\n  console.log(`文件 ${index + 1}: ${result.file_name}`);\n  console.log(`下载链接: ${zipUrl}`);\n  \n  return {\n    json: {\n      file_name: result.file_name,\n      download_url: zipUrl,\n      file_index: index,\n      total_download_files: doneResults.length\n    }\n  };\n});\n\nreturn downloadTasks;"
+      },
+      "id": "a59f7fc7-5800-4eef-8519-cfa08db14dda",
+      "name": "准备下载MD文件",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        16704,
+        3296
+      ]
+    },
+    {
+      "parameters": {
+        "url": "={{ $json.download_url }}",
+        "options": {
+          "response": {
+            "response": {
+              "responseFormat": "file"
+            }
+          }
+        }
+      },
+      "id": "6d3043c4-15e0-4ab0-8568-6fd5d894c091",
+      "name": "下载ZIP文件",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        17232,
+        3360
+      ]
+    },
+    {
+      "parameters": {},
+      "id": "420cb789-edee-4da2-9025-7b114dcaa1ca",
+      "name": "解压ZIP",
+      "type": "n8n-nodes-base.compression",
+      "typeVersion": 1,
+      "position": [
+        17424,
+        3360
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "text",
+        "binaryPropertyName": "file_0",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.extractFromFile",
+      "typeVersion": 1.1,
+      "position": [
+        17616,
+        3360
+      ],
+      "id": "01a24afc-fb17-4734-9d6e-cbe99355fc2a",
+      "name": "Extract from File(PDF)"
+    },
+    {
+      "parameters": {
+        "jsCode": "// 处理Extract from File的输出，添加文件名信息\nconst extractedData = $json.data || '';\n\n// 从循环处理每个PDF节点的当前item获取文件信息\nconst currentItem = $('循环处理每个PDF').item.json;\nconst fileName = currentItem.file_name || '未知文件.pdf';\nconst fileIndex = currentItem.file_index;\nconst totalFiles = currentItem.total_download_files;\n\nconsole.log('=== 处理提取的MD内容 ===');\nconsole.log(`PDF文件: ${fileName}`);\nconsole.log(`当前进度: ${fileIndex + 1}/${totalFiles}`);\nconsole.log(`内容长度: ${extractedData.length} 字符`);\n\nreturn {\n  json: {\n    file_name: fileName,\n    combined_content: extractedData,\n    total_length: extractedData.length,\n    file_index: fileIndex,\n    total_files: totalFiles\n  }\n};"
+      },
+      "id": "a5552821-d7a9-4a84-b96c-d6850985fe39",
+      "name": "整理PDF内容",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        17808,
+        3360
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// 聚合所有PDF解析后的MD内容 - 循环完成后执行\nconst allPdfItems = $input.all();\n\nconsole.log('=== 聚合所有PDF解析结果 ===');\nconsole.log(`接收到 ${allPdfItems.length} 个PDF文件的解析结果`);\n\n// 验证是否所有文件都已处理\nconst expectedTotal = allPdfItems[0]?.json?.total_files || allPdfItems.length;\nconsole.log(`期望文件总数: ${expectedTotal}`);\nconsole.log(`实际接收数量: ${allPdfItems.length}`);\n\nif (allPdfItems.length !== expectedTotal) {\n  console.warn(`警告: 接收的文件数(${allPdfItems.length})与期望数量(${expectedTotal})不匹配`);\n}\n\n// 提取每个PDF的内容，添加id编号\nconst referencePapers = allPdfItems.map((item, index) => {\n  const fileName = item.json.file_name || `参考论文${index + 1}.pdf`;\n  const mdContent = item.json.combined_content || '';\n\n  console.log(`PDF ${index + 1}: ${fileName}, 内容长度: ${mdContent.length} 字符`);\n\n  return {\n    id: index + 1,\n    fileName: fileName,\n    content: mdContent\n  };\n});\n\nconsole.log(`成功聚合 ${referencePapers.length} 篇参考论文`);\n\n// 输出单个item，包含所有PDF的内容数组和处理状态\nreturn [{\n  json: {\n    type: 'referencePapers',\n    papers: referencePapers,\n    count: referencePapers.length,\n    expected_count: expectedTotal,\n    all_processed: referencePapers.length === expectedTotal\n  }\n}];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        17808,
+        3184
+      ],
+      "id": "25d71924-2ac2-4e59-9c98-4145083cae49",
+      "name": "聚合所有PDF内容"
+    },
+    {
+      "parameters": {
+        "options": {}
+      },
+      "id": "c72237ce-65cb-4d36-bb7b-ec0fcbdf841d",
+      "name": "循环处理每个PDF",
+      "type": "n8n-nodes-base.splitInBatches",
+      "typeVersion": 3,
+      "position": [
+        16944,
+        3344
+      ]
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "=为论文所有章节生成详细的写作建议，从完整文献库中找支撑材料:\n\n# 完整论文大纲（增强版，含关键要点）\n{{ JSON.stringify($json.outline, null, 2) }}\n\n# 核心创新点（供参考）\n{{ JSON.stringify($json.innovations, null, 2) }}\n\n# 完整参考文献库（共{{ $json.referencePapers.length }}篇，请仔细阅读完整内容）\n{{ JSON.stringify($json.referencePapers, null, 2) }}\n\n# 文献综述（用于文献综述章节的建议）\n{{ $json.literature }}\n\n---\n\n任务要求（非常重要）:\n1. **为大纲中的每一个章节生成详细的写作建议**\n2. **仔细阅读所有参考文献的完整内容**\n3. **为每个小节找到最相关的参考文献支撑**\n4. **标注清楚引用来源**：文献ID、标题、文件名、具体引用段落、位置、使用方式\n5. **提供详细的写作指导**：论证逻辑、段落结构、关键论点、过渡安排\n6. **一次性输出所有章节的建议**\n7. **输出完整JSON格式**\n\n输出格式:\n{\n  \"suggestions\": [\n    {\n      \"chapter\": \"第一章\",\n      \"chapterTitle\": \"绪论\",\n      \"sections\": [\n        {\n          \"section\": \"1.1\",\n          \"sectionTitle\": \"研究背景\",\n          \"writingSuggestions\": \"详细的写作建议...\",\n          \"keyPoints\": [\"要点1\", \"要点2\"],\n          \"argumentLogic\": \"论证逻辑说明\",\n          \"paragraphStructure\": \"段落结构建议\",\n          \"references\": [\n            {\n              \"paperId\": 1,\n              \"paperTitle\": \"文献标题\",\n              \"fileName\": \"文件名.pdf\",\n              \"quotedContent\": \"从文献content中提取的具体段落\",\n              \"pageOrSection\": \"第3页第2段\",\n              \"usage\": \"用于论证研究背景\"\n            }\n          ]\n        }\n      ]\n    }\n  ],\n  \"totalChapters\": 6,\n  \"generatedAt\": \"2024-01-01T00:00:00Z\"\n}\n\n只输出JSON，不要其他内容。",
+        "options": {
+          "systemMessage": "你是资深学术论文写作顾问。你正在为一篇完整的学术论文生成所有章节的详细写作建议。你的核心能力：1. 深入阅读理解所有参考文献；2. 精准匹配文献与章节；3. 详细标注引用位置；4. 提供写作逻辑指导。你必须仔细阅读提供的所有参考文献完整内容，为每个小节都生成详细建议，从文献content中提取具体的引用内容，提供论证逻辑指导，一次性完成所有章节，直接输出JSON。",
+          "maxIterations": 1,
+          "returnIntermediateSteps": false
+        }
+      },
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 3.1,
+      "position": [
+        20736,
+        4000
+      ],
+      "id": "cb300f31-205f-45c7-8f14-c10b1454122d",
+      "name": "生成写作建议"
+    },
+    {
+      "parameters": {
+        "modelName": "models/gemini-3-flash-preview",
+        "options": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.lmChatGoogleGemini",
+      "typeVersion": 1,
+      "position": [
+        19904,
+        4192
+      ],
+      "id": "6eaaeccc-156f-44fb-bc04-2bb0ed11fd31",
+      "name": "Google Gemini Chat Model",
+      "credentials": {
+        "googlePalmApi": {
+          "id": "NRfLMe9hBpJrY91v",
+          "name": "Google Gemini(PaLM) Api account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "modelName": "models/gemini-3-flash-preview",
+        "options": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.lmChatGoogleGemini",
+      "typeVersion": 1,
+      "position": [
+        20752,
+        4176
+      ],
+      "id": "29f1b790-7438-42ec-8025-5e454de926f0",
+      "name": "Google Gemini Chat Model1",
+      "credentials": {
+        "googlePalmApi": {
+          "id": "NRfLMe9hBpJrY91v",
+          "name": "Google Gemini(PaLM) Api account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "modelName": "models/gemini-3-flash-preview",
+        "options": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.lmChatGoogleGemini",
+      "typeVersion": 1,
+      "position": [
+        21728,
+        4128
+      ],
+      "id": "43281e75-b0e5-4e7f-bedb-a1d04ea5aab8",
+      "name": "Google Gemini Chat Model2",
+      "credentials": {
+        "googlePalmApi": {
+          "id": "NRfLMe9hBpJrY91v",
+          "name": "Google Gemini(PaLM) Api account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "content": "# 调用minerU（pdf文献分解）",
+        "height": 576,
+        "width": 4272,
+        "color": 4
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        13856,
+        3120
+      ],
+      "id": "ecb5cb9f-8e95-4d95-904f-a302275e5483",
+      "name": "Sticky Note"
+    },
+    {
+      "parameters": {
+        "content": "# 创新点迭代",
+        "height": 688,
+        "width": 1360,
+        "color": 4
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        18464,
+        3856
+      ],
+      "id": "461ebc00-f6c5-4595-be41-8e6013529ee4",
+      "name": "Sticky Note1"
+    },
+    {
+      "parameters": {
+        "content": "# 大纲及写作建议生成",
+        "height": 704,
+        "width": 1360,
+        "color": 4
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        19888,
+        3840
+      ],
+      "id": "e1e5b40c-5c44-44eb-90a2-ed6a2970951f",
+      "name": "Sticky Note2"
+    },
+    {
+      "parameters": {
+        "content": "# 提取综述和开题报告",
+        "height": 560,
+        "width": 3296,
+        "color": 4
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        14416,
+        3712
+      ],
+      "id": "f62c0876-51df-4670-a6fe-9180c35558b5",
+      "name": "Sticky Note3"
+    },
+    {
+      "parameters": {
+        "content": "# 论文分章节生成",
+        "height": 720,
+        "width": 1008,
+        "color": 4
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        21296,
+        3840
+      ],
+      "id": "83a1245a-bae9-4c6c-a290-b07233781a65",
+      "name": "Sticky Note4"
+    },
+    {
+      "parameters": {
+        "jsCode": "// 合并章节信息 - 将Agent生成的内容与原始章节信息合并\n// Agent输出只包含生成的内容，需要保留原始的章节元数据\n\nconst loopItem = $('Loop Over Items').item.json;\nconst agentOutput = $input.item.json;\n\nconsole.log('=== 合并章节信息 ===');\nconsole.log(`章节 ${loopItem.chapterIndex + 1}: ${loopItem.chapterOutline.chapter} ${loopItem.chapterOutline.title}`);\nconsole.log(`生成内容长度: ${(agentOutput.output || agentOutput.text || '').length} 字符`);\n\n// 合并数据：保留原始章节信息，添加Agent生成的内容\nreturn [{\n  json: {\n    chapterIndex: loopItem.chapterIndex,\n    totalChapters: loopItem.totalChapters,\n    chapterOutline: loopItem.chapterOutline,\n    writingSuggestion: loopItem.writingSuggestion,\n    innovations: loopItem.innovations,\n    output: agentOutput.output || agentOutput.text || '',\n    text: agentOutput.text || agentOutput.output || ''\n  }\n}];\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        21952,
+        4304
+      ],
+      "id": "25e0e98e-c0ee-4f69-9b77-346ca4bc8d53",
+      "name": "Code in JavaScript"
+    },
+    {
+      "parameters": {
+        "modelName": "models/gemini-3-flash-preview",
+        "options": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.lmChatGoogleGemini",
+      "typeVersion": 1,
+      "position": [
+        18752,
+        4240
+      ],
+      "id": "4dd8fd79-8752-404f-875a-2f32c4e8bf1f",
+      "name": "Google Gemini Chat Model3",
+      "credentials": {
+        "googlePalmApi": {
+          "id": "NRfLMe9hBpJrY91v",
+          "name": "Google Gemini(PaLM) Api account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "content": "# 最终论文",
+        "height": 736,
+        "width": 896,
+        "color": 4
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        22368,
+        3824
+      ],
+      "id": "618ae11d-01ae-4e13-a49a-e29a1cb66695",
+      "name": "Sticky Note5"
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "聚合所有要素": {
+      "main": [
+        [
+          {
+            "node": "拆分章节数据",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "最终数据聚合": {
+      "main": [
+        [
+          {
+            "node": "生成创新点",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "格式化创新点供审核": {
+      "main": [
+        [
+          {
+            "node": "创新点审核表单",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "创新点审核表单": {
+      "main": [
+        [
+          {
+            "node": "是否继续生成判断",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "是否继续生成判断": {
+      "main": [
+        [
+          {
+            "node": "处理用户意见",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "生成大纲",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "提取文献综述MD1": {
+      "main": [
+        [
+          {
+            "node": "Extract from File(MD)1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Extract from File(MD)1": {
+      "main": [
+        [
+          {
+            "node": "格式化文献综述数据",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "格式化文献综述数据": {
+      "main": [
+        [
+          {
+            "node": "Merge",
+            "type": "main",
+            "index": 1
+          }
+        ]
+      ]
+    },
+    "格式化大纲供审核": {
+      "main": [
+        [
+          {
+            "node": "准备写作建议数据",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Loop Over Items": {
+      "main": [
+        [
+          {
+            "node": "聚合章节",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "论文单章节生成",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "聚合章节": {
+      "main": [
+        [
+          {
+            "node": "Convert to File",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "生成大纲": {
+      "main": [
+        [
+          {
+            "node": "格式化大纲供审核",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "生成创新点": {
+      "main": [
+        [
+          {
+            "node": "格式化创新点供审核",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "论文单章节生成": {
+      "main": [
+        [
+          {
+            "node": "Code in JavaScript",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "拆分章节数据": {
+      "main": [
+        [
+          {
+            "node": "Loop Over Items",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "处理用户意见": {
+      "main": [
+        [
+          {
+            "node": "生成创新点",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "提取开题报告MD": {
+      "main": [
+        [
+          {
+            "node": "Extract from File(开题报告)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Extract from File(开题报告)": {
+      "main": [
+        [
+          {
+            "node": "格式化开题报告数据",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "准备写作建议数据": {
+      "main": [
+        [
+          {
+            "node": "生成写作建议",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Merge": {
+      "main": [
+        [
+          {
+            "node": "最终数据聚合",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "格式化开题报告数据": {
+      "main": [
+        [
+          {
+            "node": "Merge",
+            "type": "main",
+            "index": 2
+          }
+        ]
+      ]
+    },
+    "检查是否有文件1": {
+      "main": [
+        [
+          {
+            "node": "文件分流处理1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Form表单触发器": {
+      "main": [
+        [
+          {
+            "node": "检查是否有文件1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "文件分流处理1": {
+      "main": [
+        [
+          {
+            "node": "提取文献综述MD1",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "提取开题报告MD",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "准备MinerU请求",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "准备MinerU请求": {
+      "main": [
+        [
+          {
+            "node": "MinerU解析PDF",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "MinerU解析PDF": {
+      "main": [
+        [
+          {
+            "node": "调试Form数据",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "调试Form数据": {
+      "main": [
+        [
+          {
+            "node": "准备文件数据",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "准备文件数据": {
+      "main": [
+        [
+          {
+            "node": "循环上传文件",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "循环上传文件": {
+      "main": [
+        [
+          {
+            "node": "聚合上传结果",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "调试循环Item",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "调试循环Item": {
+      "main": [
+        [
+          {
+            "node": "上传文件到OSS",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "上传文件到OSS": {
+      "main": [
+        [
+          {
+            "node": "循环上传文件",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "聚合上传结果": {
+      "main": [
+        [
+          {
+            "node": "等待处理",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "等待处理": {
+      "main": [
+        [
+          {
+            "node": "查询解析结果",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "查询解析结果": {
+      "main": [
+        [
+          {
+            "node": "检查解析状态",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "检查解析状态": {
+      "main": [
+        [
+          {
+            "node": "是否全部完成",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "是否全部完成": {
+      "main": [
+        [
+          {
+            "node": "准备下载MD文件",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "等待后重试",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "等待后重试": {
+      "main": [
+        [
+          {
+            "node": "查询解析结果",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "准备下载MD文件": {
+      "main": [
+        [
+          {
+            "node": "循环处理每个PDF",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "下载ZIP文件": {
+      "main": [
+        [
+          {
+            "node": "解压ZIP",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "解压ZIP": {
+      "main": [
+        [
+          {
+            "node": "Extract from File(PDF)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Extract from File(PDF)": {
+      "main": [
+        [
+          {
+            "node": "整理PDF内容",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "整理PDF内容": {
+      "main": [
+        [
+          {
+            "node": "循环处理每个PDF",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "循环处理每个PDF": {
+      "main": [
+        [
+          {
+            "node": "聚合所有PDF内容",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "下载ZIP文件",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "聚合所有PDF内容": {
+      "main": [
+        [
+          {
+            "node": "Merge",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Google Gemini Chat Model": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "生成大纲",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Google Gemini Chat Model1": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "生成写作建议",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Google Gemini Chat Model2": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "论文单章节生成",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "生成写作建议": {
+      "main": [
+        [
+          {
+            "node": "聚合所有要素",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code in JavaScript": {
+      "main": [
+        [
+          {
+            "node": "Loop Over Items",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Google Gemini Chat Model3": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "生成创新点",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "availableInMCP": false
+  },
+  "versionId": "b88826aa-84cd-4c30-bb0b-8fda456eb98b",
+  "meta": {
+    "instanceId": "c4571d995fb372e796a6ea4898bdafd1a02023c1ca4043ba7d744dec7a043157"
+  },
+  "id": "xhtOvE28aYqIhOyd",
+  "tags": []
+}

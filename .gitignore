@@ -1,0 +1,25 @@
+.idea/
+.vscode/
+**/.DS_Store
+Thumbs.db
+
+# Python local environment and runtime data
+**/.venv/
+**/__pycache__/
+**/*.pyc
+**/data/
+
+# Non-program deliverables and research materials
+**/*.md
+**/*.txt
+**/*.html
+**/*.pdf
+**/*.zip
+**/*.jpg
+**/*.jpeg
+**/*.png
+!README.md
+
+# Review package assets
+文献综述/LLM在NLP领域的研究文献/
+文献综述/学术综述交付包_2026-01-13/

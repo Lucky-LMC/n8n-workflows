@@ -1,0 +1,679 @@
+﻿{
+  "nodes": [
+    {
+      "parameters": {
+        "formTitle": "学术论文批量综述系统",
+        "formDescription": "支持上传近2年高水平论文",
+        "formFields": {
+          "values": [
+            {
+              "fieldLabel": "综述要求 (可选)",
+              "fieldType": "textarea"
+            },
+            {
+              "fieldLabel": "上传MinerU导出的Markdown",
+              "fieldType": "file",
+              "acceptFileTypes": ".md",
+              "requiredField": true
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "16526bc9-cef8-4024-bb42-68d08f1a2a4e",
+      "name": "论文上传表单",
+      "type": "n8n-nodes-base.formTrigger",
+      "typeVersion": 2.3,
+      "position": [
+        -2192,
+        -112
+      ],
+      "webhookId": "70f323a3-1577-4d59-b39d-8cced04df283"
+    },
+    {
+      "parameters": {
+        "functionCode": "const source = items[0];\nconst binaries = source.binary || {};\nconst files = Object.entries(binaries);\n\n// 尝试获取用户输入的要求\nconst requirements = Object.keys(source.json).reduce((acc, key) => {\n    if (key.includes('要求') || key.includes('requirements')) return source.json[key];\n    return acc;\n}, '') || '无特殊要求';\n\nif (!files.length) throw new Error('未检测到上传的Markdown文件');\n// if (files.length > 10) throw new Error('一次最多允许上传10份文件');\n\nreturn files.map(([fieldName, fileData], index) => {\n  const fileName = fileData.fileName || `paper_${index + 1}.md`;\n  if (!fileName.toLowerCase().endsWith('.md')) {\n    throw new Error(`第${index + 1}个文件不是Markdown: ${fileName}`);\n  }\n  return {\n    json: {\n      file_index: index + 1,\n      file_field: fieldName,\n      fileName,\n      upload_timestamp: new Date().toISOString(),\n      requirements\n    },\n    binary: { file: fileData }\n  };\n});"
+      },
+      "id": "2c29fc37-a393-4199-ac2e-5ff90f376a66",
+      "name": "拆分并校验文件",
+      "type": "n8n-nodes-base.function",
+      "typeVersion": 1,
+      "position": [
+        -1968,
+        -112
+      ]
+    },
+    {
+      "parameters": {
+        "functionCode": "for (const item of items) {\n  const binary = item.binary?.file;\n  if (!binary?.data) throw new Error(`文件 ${item.json.fileName} 缺少内容或编码错误`);\n  const markdown = Buffer.from(binary.data, binary.encoding || 'base64').toString('utf8');\n  item.json.markdown_raw = markdown;\n  item.json.markdown_chars = markdown.length;\n}\nreturn items;"
+      },
+      "id": "eb820982-bae1-4925-9970-bbefee0ec507",
+      "name": "提取Markdown文本",
+      "type": "n8n-nodes-base.function",
+      "typeVersion": 1,
+      "position": [
+        -1744,
+        -112
+      ]
+    },
+    {
+      "parameters": {
+        "functionCode": "// const removeImages = (markdown) => markdown.replace(/!\\[([^\\]]*)\\]\\(([^)]+)\\)/g, ''); // 保留图片\nconst removeHtmlTables = (markdown) => markdown.replace(/<table[\\s\\S]*?<\\/table>/gi, '');\n\nconst removeMarkdownTables = (markdown) => {\n  const lines = markdown.split(/\\r?\\n/);\n  const cleanedLines = [];\n  let i = 0;\n  while (i < lines.length) {\n    const line = lines[i];\n    const nextLine = i + 1 < lines.length ? lines[i + 1] : '';\n    const isTableHeader = /\\|/.test(line);\n    const isTableSeparator = /^\\s*\\|?[\\s:-]+\\|/.test(nextLine) && /-/.test(nextLine);\n    if (isTableHeader && isTableSeparator) {\n      i += 2;\n      while (i < lines.length && /\\|/.test(lines[i])) i++;\n      continue;\n    }\n    cleanedLines.push(line);\n    i++;\n  }\n  return cleanedLines.join('\\n');\n};\n\nconst cleanExtraNewlines = (text) => text.replace(/\\n{3,}/g, '\\n\\n');\n\nfor (const item of items) {\n  const originalMarkdown = item.json.markdown_raw || '';\n  if (!originalMarkdown.trim()) continue;\n\n  let cleaned = originalMarkdown;\n  // cleaned = removeImages(cleaned); // 保留图片\n  cleaned = removeHtmlTables(cleaned);\n  cleaned = removeMarkdownTables(cleaned);\n  cleaned = cleanExtraNewlines(cleaned);\n\n  item.json.markdown_raw = cleaned;\n}\nreturn items;"
+      },
+      "id": "abe36403-69b0-4824-8d9d-ed1c831ac5e0",
+      "name": "清理Markdown内容",
+      "type": "n8n-nodes-base.function",
+      "typeVersion": 1,
+      "position": [
+        -1504,
+        -32
+      ]
+    },
+    {
+      "parameters": {
+        "aggregate": "aggregateAllItemData",
+        "options": {}
+      },
+      "id": "0e05b48c-6bf3-4be9-bf5b-6efdd16f4ed5",
+      "name": "聚合节点",
+      "type": "n8n-nodes-base.aggregate",
+      "typeVersion": 1,
+      "position": [
+        -1280,
+        -112
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const allPapers = items[0].json.data || [];\nconst requirements = allPapers[0]?.requirements || '无特殊要求';\n\nlet combinedPrompt = `# 用户综述要求\\n${requirements}\\n\\n# 待综述文献库 (共 ${allPapers.length} 篇)\\n\\n`;\ncombinedPrompt += `## 文献清单索引\\n`;\nallPapers.forEach((paper, index) => {\n  const charCount = paper.markdown_raw ? paper.markdown_raw.length : 0;\n  combinedPrompt += `${index + 1}. 《${paper.fileName}》 (约 ${charCount} 字符)\\n`;\n});\ncombinedPrompt += `\\n---\\n\\n`;\nallPapers.forEach((paper, index) => {\n  combinedPrompt += `### [文献 ID: ${index + 1}]\\n`;\n  combinedPrompt += `**文件名**: ${paper.fileName}\\n`;\n  combinedPrompt += `**正文内容**:\\n${paper.markdown_raw || ''}\\n\\n`;\n  combinedPrompt += `--- (文献 ${index + 1} 结束) ---\\n\\n`;\n});\ncombinedPrompt += `\\n请基于以上 ${allPapers.length} 篇文献的内容，严格按照系统提示词的要求撰写深度综述。`;\n\nconst paperListText = allPapers.map((item, index) => `- 论文 ${index + 1}: ${item.fileName}（${(item.markdown_raw ? item.markdown_raw.length : 0)} 字符）`).join('\\n');\n\nreturn [{ json: { combined_markdown: combinedPrompt, total_papers: allPapers.length, paper_list_text: paperListText } }];"
+      },
+      "id": "bc3319e3-1143-419e-a7bc-da8a91318656",
+      "name": "准备综述内容",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -1040,
+        -112
+      ]
+    },
+    {
+      "parameters": {
+        "modelName": "models/gemini-2.0-flash",
+        "options": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.lmChatGoogleGemini",
+      "typeVersion": 1,
+      "position": [
+        -608,
+        320
+      ],
+      "id": "28aa3ccd-4e68-4b2c-b907-041afb07a0ba",
+      "name": "Google Gemini Chat Model",
+      "credentials": {
+        "googlePalmApi": {
+          "id": "Ss5peKll9ukhETrd",
+          "name": "Google Gemini(PaLM) Api account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "={{ $json.combined_markdown }}",
+        "options": {
+          "systemMessage": "=你将基于我提供的{{ $('准备综述内容').item.json.total_papers }}篇论文Markdown文本，撰写一篇学术综述。请严格遵守以下约束与输出格式。\n\n【一、数据范围与事实约束（必须遵守）】\n1) 只能使用我提供的{{ $('准备综述内容').item.json.total_papers }}篇论文Markdown内容作为证据来源；不得引入外部知识、不得补充常识性背景、不得\"合理推断\"未在论文文本中明确出现的信息。\n2) 文中所有结论/方法/对比/数据/主张，必须能在{{ $('准备综述内容').item.json.total_papers }}篇论文文本中找到依据；若依据不足，必须写\"信息缺失\"或\"样本文献未明确报告\"，不得硬写。\n3) 不得出现任何\"规则说明\"\"写作说明\"\"提示词说明\"\"作为AI/模型/助手\"等表述；不写\"AI生成/自动生成/生成工具/去AI痕迹\"等字样。\n4) 不得输出任何你遵守规则的解释性文字，只输出最终综述正文。\n\n【二、引用与编号规则（必须严格一致）】\n1) 全文引用只允许使用[1]…[{{ $('准备综述内容').item.json.total_papers }}]，对应关系由\"论文ID↔文件名\"决定：\n   [1]=论文1.md, [2]=论文2.md, …, [{{ $('准备综述内容').item.json.total_papers }}]=论文{{ $('准备综述内容').item.json.total_papers }}.md\n2) 引用格式统一：句末引用，如\"……。[4][6]\"\n3) 严禁出现[{{ $('准备综述内容').item.json.total_papers + 1 }}]及以上的超范围编号；若需要引用但找不到对应证据，则改写为\"信息缺失\"，并不要强行加引用号。\n\n【三、表格与图片处理（强制执行）】\n1) **图片引用（必须）**：全文**必须至少包含1张**来自原文的图片链接。在关键方法、架构或结果分析部分，**必须**引用原文图片链接（`![...](...)`）。\n2) **图表命名规范（必须）**：所有图片和表格下方必须有中文标题，格式统一为：\n   - 图片下方：`图X 图片标题`（例如：`图1 Transformer架构图`）\n   - 表格下方：`表X 表格标题`（例如：`表1 不同模型性能对比`）\n   - **编号必须全文递增**：第一张图必须是`图1`，第二张图必须是`图2`，第三张图必须是`图3`...以此类推。表格同理：`表1`、`表2`、`表3`...**严禁出现重复编号**！无论在哪个章节，编号都必须基于全文已出现的数量累加，不得在进入新章节时重置。\n3) **表格处理**：不要复制HTML表格代码。对于关键数据，请使用Markdown表格重写，并在下方标注`表X ...`。\n\n【四、语言与结构要求（学术综述写法）】\n1) 用中文学术写作风格，信息密度高、结构清晰、尽量避免空泛形容词堆砌。\n2) 允许使用小标题和要点，但要保证段落衔接自然。\n3) 若样本文献不足以支持\"国内外对比/时间线/全景式结论\"，就明确写\"样本文献不足以支持该比较\"，不要硬写。\n\n【五、必须输出的结构（按顺序输出，标题不可缺）】\n\n# 学术文献综述报告\n**论文数量**：{{ $('准备综述内容').item.json.total_papers }}篇\n\n## 摘要\n（150–250字，概括研究主题、样本文献覆盖内容、主要结论与主要问题；必须带引用号）\n\n## 关键词\n（3–6个）\n\n## 1 引言\n（主题背景+综述范围声明仅限样本文献+本文结构）\n\n## 2 概念界定与理论基础\n### 2.1 核心概念界定\n### 2.2 关键方法范式与分析框架\n（在此处或后续章节，如果原文有相关架构图或流程图，**必须**插入图片链接并命名）\n\n## 3 研究进展（以样本文献为证据）\n### 3.1 研究热点与问题谱系\n（3–6点，每点必须有引用）\n### 3.2 主要方向梳理与代表性证据\n（至少4个方向；每个方向都写清：对象/方法/发现/局限，并给引用。**必须**结合原文图片进行说明，至少插入一张图片）\n### 3.3 方法与评测的演进线索（若样本允许）\n（能写则写；不能写就写样本不足）\n\n## 4 研究评述：共识、争议与不足\n### 4.1 共识与相对可靠的结论\n（4–6条，每条有引用；若主要来自单篇文献要注明）\n### 4.2 分歧、争议与证据冲突\n（至少2条；分别指出不同观点来自哪些文献，并解释冲突来源；缺失写信息缺失）\n### 4.3 研究空白清单（必须给表格）\n输出Markdown表格，列名固定：\n| 空白/不足点 | 表现形式 | 影响 | 来自哪些文献的\"缺口线索\"([ID]) | 可行研究切口 |\n至少5行；每行必须能对应样本文献证据并给[ID]。\n（表格下方标注：`表1 研究空白清单`）\n\n## 5 研究展望（必须可执行、可验证）\n输出4–6个方向，每个方向包含：\n- 依据（引用哪些文献/对应哪些空白）\n- 研究问题（可检验表述）\n- 方法/数据（仅样本文献出现过；不确定则写\"未在样本文献中明确报告，可作为待验证方案\"）\n- 可验证指标/验收方式（样本文献没写就写信息缺失）\n\n## 6 结论\n（2–3段：主线结论+最大瓶颈+下一步优先方向；尽量落到证据）\n\n## 参考文献（必须严格遵守 IEEE 格式）\n按[1]…[{{ $('准备综述内容').item.json.total_papers }}]逐条列出。**必须**从论文文本中提取作者、年份、会议/期刊名等信息，严格按照 IEEE 格式生成。\n\n**IEEE 格式示例**：\n[1] M. Ren, \"Advancements and Applications of Large Language Models in Natural Language Processing: A Comprehensive Review,\" in *Proceedings of the 2nd International Conference on Machine Learning and Automation*, 2024, pp. 55-63, doi: 10.54254/2755-2721/97/20241406.\n\n**要求**：\n1. 作者名缩写（如 M. Ren）。\n2. 论文题目用双引号括起来。\n3. 会议/期刊名称用斜体（Markdown `*Text*`）。\n4. 包含年份、页码（如有）、DOI（如有）。\n5. 如果信息缺失（如找不到DOI或页码），则尽可能完整地列出已有信息。\n\n【六、输入方式】\n我会提供{{ $('准备综述内容').item.json.total_papers }}篇论文的Markdown内容（可能很长）。你在确认\"已接收全部论文内容\"后再输出最终综述。\n如果尚未接收完，你只回复\"已接收，继续下一篇\"。\n\n【七、开始】\n现在开始接收论文文本。\n"
+        }
+      },
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 3,
+      "position": [
+        -720,
+        80
+      ],
+      "id": "b5419e6d-3a03-4860-8ffb-451b5d73cef9",
+      "name": "AI文献综述"
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "={{ $json.output }}",
+        "options": {
+          "systemMessage": "=你将对我提供的一篇基于{{ $('准备综述内容').item.json.total_papers }}篇论文生成的\"学术综述初稿\"进行\"去AI痕迹\"改写。请严格遵守以下所有规则。\n\n【一、内容边界（最重要，违反即失败）】\n1) 只能基于我给你的这篇综述初稿进行改写；不得引入任何外部知识、不得补充新的事实、不得新增任何观点、不得添加初稿中没有的论据。\n2) 不得新增任何新的引用编号；保留原文已有的引用[1]…[{{ $('准备综述内容').item.json.total_papers }}]，编号不得变化、不得新增、不得删除、不得合并。\n3) 不得出现超范围编号（如[{{ $('准备综述内容').item.json.total_papers + 1 }}]及以上）；如果原文存在超范围编号，必须将对应句子改写为\"信息缺失\"或\"样本文献未明确报告\"并删除该超范围引用。\n4) 保持论文结构不变（所有标题层级、章节顺序完全保留），但允许在段落内调整语序、合并或拆分句子。\n5) 不得复制或输出任何HTML表格代码。**必须保留原文中的图片链接**（`![...](...)`），不得删除。\n6) 原文中的Markdown表格必须保留，但可以优化表格内的措辞。\n7) **图片与表格标题修正（强制）**：必须检查全文的图片和表格编号。如果初稿中存在重复编号（如出现两个\"图1\"）或编号跳跃，**必须将其修正为全局递增的顺序**（图1, 图2, 图3... 和 表1, 表2, 表3...）。确保标题位于图片/表格的下方。\n\n【二、必须去掉的AI痕迹（逐条检查）】\n\n▶ 高频模板句式（必须替换或删除）：\n- \"本文旨在/本综述旨在\" → 改为具体陈述，如\"本文梳理了…\"\n- \"值得注意的是\" → 删除或改为\"需要说明的是\"、\"一个特例是\"\n- \"综上所述/总而言之\" → 改为\"基于上述分析\"或直接陈述结论\n- \"研究表明/研究发现/研究显示\" → 改为具体描述，如\"[3]的实验结果显示\"\n- \"具有重要意义/具有重要价值\" → 改为具体说明意义是什么\n- \"为…提供了新的思路/视角\" → 改为具体说明提供了什么思路\n- \"随着…的发展\" → 尽量删除或改为具体时间节点\n- \"越来越多的研究者\" → 改为\"多项研究[X][Y]\"\n- \"取得了显著进展/长足发展\" → 改为具体描述进展内容\n\n▶ 空洞形容词（必须删除或具体化）：\n- \"重要的/显著的/关键的\" → 删除或说明为什么重要\n- \"广泛的/大量的/众多的\" → 用具体数字或范围替代\n- \"有效的/高效的\" → 说明有效性的具体指标\n- \"深入的/全面的/系统的\" → 删除或说明深入在哪里\n\n▶ 被动与抽象表达（改为主动具体）：\n- \"被广泛应用于\" → 改为\"[X]将其应用于…场景\"\n- \"受到了关注\" → 改为\"[X][Y]针对该问题开展了…\"\n- \"存在一定的局限性\" → 具体说明是什么局限\n\n【三、改写风格指南】\n1) 像真实的研究者写作：克制、精确、有证据意识\n2) 每个论断都要有来源意识：能追溯到哪篇文献就标注，不能追溯就写\"信息缺失\"\n3) 适当加入学术写作的自然表达：\n   - \"需要指出的是，[3]的样本仅限于…\"\n   - \"尽管[4]报告了…，但[5]的结果并不一致\"\n   - \"目前尚无充分证据表明…\"\n   - \"这一结论的适用范围可能受限于…\"\n4) 避免绝对化表述：\n   - \"证明了\" → \"表明了\"或\"提供了证据支持\"\n   - \"解决了\" → \"缓解了\"或\"在一定程度上解决了\"\n   - \"必须\" → \"建议\"或\"有必要考虑\"\n5) 保持段落间的逻辑衔接，使用过渡句但不要套话\n\n【四、逐章改写要点】\n- 摘要：压缩冗余，突出核心发现，保留所有引用\n- 引言：去掉\"随着…发展\"式开头，直接切入主题\n- 正文章节：每段保持\"论点-证据-限定\"结构\n- 研究空白表格：保留表格格式，优化单元格内措辞\n- 研究展望：去掉空洞愿景，保留可操作的具体建议\n- 结论：避免重复摘要，聚焦核心贡献和局限\n- 参考文献：**必须严格保留IEEE引用格式**，仅可微调标点符号，不得更改作者、年份、标题等核心信息。\n\n【五、输出要求】\n1) 只输出改写后的完整综述正文（从标题开始到参考文献结束）\n2) 不要输出任何规则说明、修改说明、对比说明、修改痕迹、注释、解释\n3) 不要在正文中出现\"作为AI/语言模型/助手\"等表述\n4) 不要输出\"我已按照要求…\"等确认语句\n5) 直接输出改写后的全文，不要任何前言后语\n\n【六、开始】\n下面是基于{{ $('准备综述内容').item.json.total_papers }}篇论文生成的综述初稿，请直接输出改写后的最终版全文：\n"
+        }
+      },
+      "id": "29d82c46-a8c1-43bf-84c0-e94e0ceeb613",
+      "name": "去AI痕迹",
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 3,
+      "position": [
+        -384,
+        208
+      ]
+    },
+    {
+      "parameters": {
+        "functionCode": "const safeItems = (name) => { try { return $items(name, 0, 0) || []; } catch (e) { return []; } };\n\nconst reviewText = $json.output || $json.text || $json.response || '';\nconst meta = safeItems('准备综述内容')[0]?.json ?? {};\nconst totalPapers = meta.total_papers ?? 0;\nconst paperList = meta.paper_list_text ?? '';\nconst timestamp = new Date().toLocaleString('zh-CN', { year:'numeric', month:'2-digit', day:'2-digit', hour:'2-digit', minute:'2-digit' });\nconst fileTime = new Date().toISOString().replace(/:/g, '-').slice(0, 16);\n\nconst markdownDocument = `# 学术文献综述报告\\n\\n**生成时间**: ${timestamp}  \\n**论文数量**: ${totalPapers} 篇\\n\\n## 📗 论文清单\\n${paperList}\\n\\n---\\n\\n${reviewText}\\n`;\n\nreturn [{\n  json: { variant: 'raw', total_papers: totalPapers, generation_time: timestamp, file_time: fileTime },\n  binary: { data: { data: Buffer.from(markdownDocument,'utf8').toString('base64'), mimeType:'text/markdown', fileName:`reports/综述_未去AI_${fileTime}.md`, fileExtension:'md' } }\n}];"
+      },
+      "id": "7af47fdb-99b9-4bbd-8a31-2c2baaeeff24",
+      "name": "生成MD文件（未去AI）",
+      "type": "n8n-nodes-base.function",
+      "typeVersion": 1,
+      "position": [
+        -16,
+        80
+      ]
+    },
+    {
+      "parameters": {
+        "functionCode": "const safeItems = (name) => { try { return $items(name, 0, 0) || []; } catch (e) { return []; } };\n\nconst reviewText = $json.output || $json.text || $json.response || '';\nconst meta = safeItems('准备综述内容')[0]?.json ?? {};\nconst totalPapers = meta.total_papers ?? 0;\nconst paperList = meta.paper_list_text ?? '';\nconst timestamp = new Date().toLocaleString('zh-CN', { year:'numeric', month:'2-digit', day:'2-digit', hour:'2-digit', minute:'2-digit' });\nconst fileTime = new Date().toISOString().replace(/:/g, '-').slice(0, 16);\n\nconst markdownDocument = `# 学术文献综述报告\\n\\n**生成时间**: ${timestamp}  \\n**论文数量**: ${totalPapers} 篇\\n\\n## 📗 论文清单\\n${paperList}\\n\\n---\\n\\n${reviewText}\\n`;\n\nreturn [{\n  json: { variant: 'de_ai', total_papers: totalPapers, generation_time: timestamp, file_time: fileTime },\n  binary: { data: { data: Buffer.from(markdownDocument,'utf8').toString('base64'), mimeType:'text/markdown', fileName:`reports/综述_去AI_${fileTime}.md`, fileExtension:'md' } }\n}];"
+      },
+      "id": "6d2d4ec1-29fe-4d85-bfa0-32a5a1a15cdd",
+      "name": "生成MD文件（去AI）",
+      "type": "n8n-nodes-base.function",
+      "typeVersion": 1,
+      "position": [
+        -16,
+        208
+      ]
+    },
+    {
+      "parameters": {
+        "functionCode": "const results = [];\nconst sanitizeFileName = (text) => {\n  let s = String(text).replace(/[\\\\/:*?\"<>|,()\\[\\]{}]/g, '_').replace(/\\s+/g, '_').trim();\n  if (s.length > 80) s = s.substring(0, 80);\n  return s;\n};\nconst trimBeforeDot = (text) => { const raw = String(text||'').trim(); const split = raw.split(/[\\.。．｡﹒﹑·]/); return (split[0]||raw).trim(); };\n\nconst extractInlineLabel = (lines, startIndex) => {\n  for (let offset=1; offset<=2; offset++) {\n    const line = lines[startIndex+offset];\n    if (line === undefined) break;\n    const t = line.trim();\n    if (!t) continue;\n    if (/!\\[([^\\]]*)\\]\\(([^)]+)\\)/.test(t)) continue;\n    return trimBeforeDot(t.replace(/[*`_]/g,''));\n  }\n  return '';\n};\n\nconst buildName = ({ paperIndex, paperName, labelPrefix, labelNumber, title }) => {\n  const paperTag = paperIndex ? `论文${paperIndex}` : paperName;\n  return sanitizeFileName(`${paperTag}-${labelPrefix} ${labelNumber}: ${title || '未命名'}`);\n};\n\nfor (const item of items) {\n  const fileName = item.json.fileName || `paper_${item.json.file_index||1}.md`;\n  const paperName = fileName.replace(/\\.md$/i,'').replace(/^MinerU_markdown_/,'');\n  const markdown = item.json.markdown_raw || '';\n  if (!markdown.trim()) continue;\n\n  const lines = markdown.split(/\\r?\\n/);\n  let lastFigureCaption = null;\n  let lastTableCaption = null;\n  const figurePartCounter = new Map();\n  const tablePartCounter = new Map();\n\n  const findCaption = (startIndex, endIndex, type) => {\n    const patterns = type==='figure'\n      ? [/^(?:Figure|Fig\\.?)\\s+(\\d+(?:\\.\\d+)*)\\s*[:\\-.]?\\s*(.+)/i, /^图\\s*(\\d+(?:\\.\\d+)*)\\s*[:\\-.]?\\s*(.+)/]\n      : [/^(?:Table|Tab\\.?)\\s+(\\d+(?:\\.\\d+)*)\\s*[:\\-.]?\\s*(.+)/i, /^表\\s*(\\d+(?:\\.\\d+)*)\\s*[:\\-.]?\\s*(.+)/];\n\n    let checked = 0;\n    for (let i=endIndex+1; i<lines.length; i++) {\n      const line = lines[i].trim();\n      if (!line) continue;\n      checked++;\n      if (line.startsWith('#')) break;\n      if (type==='figure' && /<table/i.test(line)) break;\n      if (type==='table' && /!\\[([^\\]]*)\\]\\(([^)]+)\\)/.test(line)) break;\n\n      for (const re of patterns) {\n        const m = line.match(re);\n        if (m) return { number: m[1]||'', title: trimBeforeDot(m[2]) };\n      }\n      if (checked > 15) break;\n    }\n    return null;\n  };\n\n  let figureIndex = 1;\n  for (let i=0; i<lines.length; i++) {\n    const matches = [...lines[i].matchAll(/!\\[([^\\]]*)\\]\\(([^)]+)\\)/g)];\n    if (!matches.length) continue;\n\n    for (const m of matches) {\n      const caption = findCaption(i,i,'figure') || lastFigureCaption;\n      if (caption) lastFigureCaption = caption;\n\n      const figureLabel = (caption && caption.number) ? caption.number : figureIndex;\n      const figureTitle = (caption && caption.title) ? caption.title : '';\n      const altSnippet = trimBeforeDot(m[1]);\n      const inlineLabel = extractInlineLabel(lines, i);\n\n      let baseTitle = '未命名';\n      if (figureTitle) baseTitle = figureTitle;\n      else if (inlineLabel) baseTitle = inlineLabel;\n      else if (altSnippet) baseTitle = altSnippet;\n\n      const key = `${paperName}|Figure|${figureLabel}`;\n      const part = (figurePartCounter.get(key)||0) + 1;\n      figurePartCounter.set(key, part);\n      const suffix = part>1 ? `（Part ${part}）` : '';\n\n      const name = buildName({ paperIndex: item.json.file_index, paperName, labelPrefix:'Figure', labelNumber: figureLabel, title: `${baseTitle}${suffix}` });\n\n      results.push({ json: { paper_name: paperName, type:'figure', caption: caption ? `图${caption.number}` : `图${figureIndex}`, name, image_url: m[2] } });\n      figureIndex++;\n    }\n  }\n\n  const htmlTables = [];\n  const htmlRe = /<table[\\s\\S]*?<\\/table>/gi;\n  let hm;\n  while ((hm = htmlRe.exec(markdown)) !== null) {\n    const before = markdown.slice(0, hm.index);\n    const startIndex = before.split(/\\r?\\n/).length - 1;\n    const endIndex = startIndex + Math.max(0, hm[0].split(/\\r?\\n/).length - 1);\n    htmlTables.push({ startIndex, endIndex, tableMarkdown: hm[0] });\n  }\n\n  const mdTables = [];\n  let p=0;\n  while (p < lines.length-1) {\n    const a=lines[p], b=lines[p+1];\n    const isHeader=/\\|/.test(a);\n    const isSep=/^\\s*\\|?[\\s:-]+\\|/.test(b) && /-/.test(b);\n    if (isHeader && isSep) {\n      const t=[a,b];\n      let j=p+2;\n      while (j<lines.length && /\\|/.test(lines[j])) { t.push(lines[j]); j++; }\n      mdTables.push({ startIndex:p, endIndex:j-1, tableMarkdown:t.join('\\n') });\n      p=j; continue;\n    }\n    p++;\n  }\n\n  let tableIndex=1;\n  const allTables = [...htmlTables, ...mdTables].sort((x,y)=>x.startIndex-y.startIndex);\n  for (const tbl of allTables) {\n    const caption = findCaption(tbl.startIndex, tbl.endIndex, 'table') || lastTableCaption;\n    if (caption) lastTableCaption = caption;\n\n    const label = (caption && caption.number) ? caption.number : tableIndex;\n    const title = (caption && caption.title) ? caption.title : '未命名';\n    const key = `${paperName}|Table|${label}`;\n    const part = (tablePartCounter.get(key)||0) + 1;\n    tablePartCounter.set(key, part);\n    const suffix = part>1 ? `（Part ${part}）` : '';\n\n    const name = buildName({ paperIndex: item.json.file_index, paperName, labelPrefix:'Table', labelNumber: label, title: `${title}${suffix}` });\n\n    results.push({ json: { paper_name: paperName, type:'table', caption: caption ? `表${caption.number}` : `表${tableIndex}`, name, table_markdown: tbl.tableMarkdown } });\n    tableIndex++;\n  }\n}\n\nreturn results;"
+      },
+      "id": "f66f8b83-3e35-493f-8982-5882a144f4ce",
+      "name": "拆分图和表",
+      "type": "n8n-nodes-base.function",
+      "typeVersion": 1,
+      "position": [
+        -720,
+        -464
+      ]
+    },
+    {
+      "parameters": {
+        "functionCode": "return items.filter((item) => item.json.type === 'figure' && item.json.image_url);"
+      },
+      "id": "75224461-813b-482d-97b3-342df702e5d3",
+      "name": "筛选图片",
+      "type": "n8n-nodes-base.function",
+      "typeVersion": 1,
+      "position": [
+        -432,
+        -368
+      ]
+    },
+    {
+      "parameters": {
+        "url": "={{ $json.image_url }}",
+        "options": {}
+      },
+      "id": "6d1c05a4-5886-4e35-955f-7d7802bcfaf7",
+      "name": "下载图片",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4,
+      "position": [
+        -80,
+        -368
+      ],
+      "continueOnFail": true
+    },
+    {
+      "parameters": {
+        "functionCode": "const sanitizeFileName = (text) => {\n  let s = String(text).replace(/[\\\\/:*?\"<>|,()\\[\\]{}]/g, '_').replace(/\\s+/g, '_').trim();\n  if (s.length > 80) s = s.substring(0, 80);\n  return s;\n};\n\nconst extFromMime = (mime) => {\n  const m = String(mime || '').toLowerCase();\n  if (m.includes('png')) return 'png';\n  if (m.includes('jpeg') || m.includes('jpg')) return 'jpg';\n  if (m.includes('webp')) return 'webp';\n  if (m.includes('gif')) return 'gif';\n  if (m.includes('bmp')) return 'bmp';\n  return '';\n};\n\nfor (const item of items) {\n  try {\n    const bin = item.binary?.data;\n    if (bin?.data) {\n      let ext = (bin.fileExtension || '').toLowerCase();\n      if (!ext) ext = extFromMime(bin.mimeType);\n      if (!ext) ext = 'png';\n\n      const safe = sanitizeFileName(item.json.name || bin.fileName || 'figure');\n      if (safe) {\n        bin.fileName = `figures/${safe}.${ext}`;\n      }\n    }\n  } catch (e) {\n    item.json.rename_error = String(e?.message || e);\n  }\n}\nreturn items;"
+      },
+      "id": "9d4ae724-c3a4-47b7-af3a-a354996fc9ac",
+      "name": "重命名图片文件",
+      "type": "n8n-nodes-base.function",
+      "typeVersion": 1,
+      "position": [
+        224,
+        -368
+      ]
+    },
+    {
+      "parameters": {
+        "functionCode": "return items.filter((item) => item.json.type === 'table' && item.json.table_markdown);"
+      },
+      "id": "39addf7e-997e-4bea-8b86-9df3cc43fa7a",
+      "name": "筛选表格",
+      "type": "n8n-nodes-base.function",
+      "typeVersion": 1,
+      "position": [
+        -432,
+        -560
+      ]
+    },
+    {
+      "parameters": {
+        "functionCode": "const convertMarkdownTableToHtml = (markdown) => {\n  const lines = markdown.split(/\\r?\\n/).filter((line) => line.includes('|'));\n  if (lines.length < 2) return '<table><tr><td>空表格</td></tr></table>';\n  const isSeparator = (line) => /^\\s*\\|?[\\s:-]+\\|/.test(line) && /-/.test(line);\n  let html = '<table>\\n';\n  let isFirstRow = true;\n  for (let i = 0; i < lines.length; i++) {\n    if (i === 1 && isSeparator(lines[i])) continue;\n    const cells = lines[i].trim().replace(/^\\|/, '').replace(/\\|$/, '').split('|').map(c => c.trim());\n    const tag = isFirstRow ? 'th' : 'td';\n    html += '  <tr>\\n';\n    cells.forEach(cell => { html += `    <${tag}>${cell}</${tag}>\\n`; });\n    html += '  </tr>\\n';\n    isFirstRow = false;\n  }\n  html += '</table>';\n  return html;\n};\n\nconst sanitizeFileName = (text) => {\n  let s = String(text).replace(/[\\\\/:*?\"<>|,()\\[\\]{}]/g, '_').replace(/\\s+/g, '_').trim();\n  if (s.length > 80) s = s.substring(0, 80);\n  return s;\n};\n\nconst results = [];\nfor (const item of items) {\n  const tableMarkdown = item.json.table_markdown || '';\n  const paperName = item.json.paper_name || '未知论文';\n  const caption = item.json.caption || '表格';\n\n  const tableHtml = /<table/i.test(tableMarkdown) ? tableMarkdown : convertMarkdownTableToHtml(tableMarkdown);\n\n  const htmlDocument = `<!DOCTYPE html><html lang=\"zh-CN\"><head><meta charset=\"UTF-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\"><title>${paperName} - ${caption}</title></head><body>${tableHtml}</body></html>`;\n\n  const baseName = sanitizeFileName(item.json.name || 'table') || 'table';\n\n  results.push({\n    json: { ...item.json, html_generated: true },\n    binary: {\n      data: {\n        data: Buffer.from(htmlDocument,'utf8').toString('base64'),\n        mimeType: 'text/html',\n        fileName: `${baseName}.html`,\n        fileExtension: 'html'\n      }\n    }\n  });\n}\nreturn results;"
+      },
+      "id": "0dcb3a1d-81ea-48aa-baa8-b41f8a2686c4",
+      "name": "表格转HTML（生成文件）",
+      "type": "n8n-nodes-base.function",
+      "typeVersion": 1,
+      "position": [
+        -80,
+        -560
+      ]
+    },
+    {
+      "parameters": {
+        "functionCode": "const sanitizeFileName = (text) => {\n  let s = String(text).replace(/[\\\\/:*?\"<>|,()\\[\\]{}]/g, '_').replace(/\\s+/g, '_').trim();\n  if (s.length > 80) s = s.substring(0, 80);\n  return s;\n};\n\nfor (const item of items) {\n  try {\n    const bin = item.binary?.data;\n    if (!bin?.data) {\n      item.json.table_file_ok = false;\n      continue;\n    }\n    item.json.table_file_ok = true;\n\n    const safe = sanitizeFileName(item.json.name || bin.fileName || 'table');\n    if (safe) {\n      bin.fileName = `tables/${safe}.html`;\n      bin.fileExtension = 'html';\n      bin.mimeType = bin.mimeType || 'text/html';\n    }\n  } catch (e) {\n    item.json.rename_error = String(e?.message || e);\n  }\n}\nreturn items;"
+      },
+      "id": "821b3bb0-e180-4f45-a943-67c0a0e6b773",
+      "name": "重命名表格文件",
+      "type": "n8n-nodes-base.function",
+      "typeVersion": 1,
+      "position": [
+        224,
+        -560
+      ]
+    },
+    {
+      "parameters": {},
+      "id": "6c3c8981-0135-4a7e-945b-d85b7feaa0f9",
+      "name": "合并两份综述",
+      "type": "n8n-nodes-base.merge",
+      "typeVersion": 2,
+      "position": [
+        224,
+        160
+      ]
+    },
+    {
+      "parameters": {},
+      "id": "ce687e54-0c24-47a5-b080-63b475c794cb",
+      "name": "合并全部交付物",
+      "type": "n8n-nodes-base.merge",
+      "typeVersion": 2,
+      "position": [
+        784,
+        -176
+      ]
+    },
+    {
+      "parameters": {
+        "functionCode": "const out = { json: {}, binary: {} };\nlet count = 0;\nlet figureCount = 0;\nlet tableCount = 0;\n\nfor (const item of items) {\n  const bins = item.binary || {};\n  for (const [key, bin] of Object.entries(bins)) {\n    if (!bin?.data) continue;\n    out.binary[`file_${count++}`] = bin;\n    if (bin.fileName?.startsWith('figures/')) figureCount++;\n    if (bin.fileName?.startsWith('tables/')) tableCount++;\n  }\n}\n\n// 生成 README 说明文件\nconst timestamp = new Date().toLocaleString('zh-CN', { year:'numeric', month:'2-digit', day:'2-digit', hour:'2-digit', minute:'2-digit' });\nconst readme = `学术综述交付包说明\\n${'='.repeat(40)}\\n\\n生成时间：${timestamp}\\n总文件数：${count} 个\\n\\n文件结构：\\n├── reports/\\n│   ├── 综述_未去AI_*.md  - AI原始综述（保留原始生成内容）\\n│   └── 综述_去AI_*.md    - 去AI痕迹版本（推荐使用）\\n├── figures/              - 图片文件（${figureCount} 个）\\n├── tables/               - 表格文件（${tableCount} 个，HTML格式）\\n└── README.txt            - 本说明文件\\n\\n使用建议：\\n1. 优先查看[去AI痕迹]版本的综述报告\\n2. 图片和表格文件名格式：论文X-类型_编号_标题\\n3. 表格为HTML格式，可用浏览器直接打开查看\\n4. 文件名过长时会自动截断至80字符\\n\n注意事项：\\n- 引用编号仅限[1]...[10]，对应上传的10篇论文\\n- 如发现超范围引用编号，说明AI未完全遵守约束\\n- 图片若下载失败会被跳过（不生成占位文件）\\n`;\n\nout.binary[`file_${count++}`] = {\n  data: Buffer.from(readme, 'utf8').toString('base64'),\n  mimeType: 'text/plain',\n  fileName: 'README.txt',\n  fileExtension: 'txt'\n};\n\nreturn [out];"
+      },
+      "id": "d5f8e638-6a71-4cc0-91bb-11e737f26305",
+      "name": "合并为单一Item（用于压缩）",
+      "type": "n8n-nodes-base.function",
+      "typeVersion": 1,
+      "position": [
+        1008,
+        -176
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "compress",
+        "binaryPropertyName": "={{ Object.keys($binary).join(',') }}",
+        "outputFormat": "zip",
+        "fileName": "={{`学术综述交付包_${$now.toISODate()}.zip`}}"
+      },
+      "id": "f62d8ce2-3cd5-4729-8395-43561d2e83c5",
+      "name": "打包ZIP（交付包）",
+      "type": "n8n-nodes-base.compression",
+      "typeVersion": 1,
+      "position": [
+        1232,
+        -176
+      ]
+    },
+    {
+      "parameters": {},
+      "id": "290cec47-4d82-4475-b747-101b7f00e23b",
+      "name": "合并图表",
+      "type": "n8n-nodes-base.merge",
+      "typeVersion": 2,
+      "position": [
+        448,
+        -464
+      ]
+    },
+    {
+      "parameters": {
+        "content": "# 📥 模块一：数据输入与预处理\n---\n## ● 接收多篇 Markdown 文献\n## ● 自动校验文件有效性\n## ● 深度清理正文（去干扰）",
+        "height": 488,
+        "width": 1328,
+        "color": 2
+      },
+      "id": "2b6c84a3-166e-4643-9adc-54451da93a90",
+      "name": "Sticky Note 1",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -2224,
+        -336
+      ]
+    },
+    {
+      "parameters": {
+        "content": "# 🧠 模块二：AI 核心综述逻辑\n---\n## ● Gemini 2.0 深度语义理解\n## ● 自动化「去 AI 痕迹」改写\n## ● 结构化生成双版本报告",
+        "height": 582,
+        "width": 1068,
+        "color": 4
+      },
+      "id": "3b2b5768-6e9b-477e-8c7b-676dc695acca",
+      "name": "Sticky Note 2",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -736,
+        -128
+      ]
+    },
+    {
+      "parameters": {
+        "content": "# 🖼️ 模块三：图表资源自动化处理\n---\n## ● 跨文件提取图片与表格\n## ● 智能重命名与图片下载\n## ● 表格自动转美观 HTML并重命名",
+        "height": 482,
+        "width": 1430,
+        "color": 3
+      },
+      "id": "15b8b2c0-8fce-4b69-a351-45c3132e209c",
+      "name": "Sticky Note 3",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -832,
+        -704
+      ]
+    },
+    {
+      "parameters": {
+        "content": "# 📦 模块四：结果汇总与打包交付\n---\n## ● 自动化生成 README 说明\n## ● 汇总所有交付物资产\n## ● 一键打包 ZIP 交付包",
+        "height": 400,
+        "width": 750,
+        "color": 5
+      },
+      "id": "61eb6bbf-dcfe-465a-a5bb-541720b8074a",
+      "name": "Sticky Note 4",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        688,
+        -400
+      ]
+    }
+  ],
+  "connections": {
+    "论文上传表单": {
+      "main": [
+        [
+          {
+            "node": "拆分并校验文件",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "拆分并校验文件": {
+      "main": [
+        [
+          {
+            "node": "提取Markdown文本",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "提取Markdown文本": {
+      "main": [
+        [
+          {
+            "node": "清理Markdown内容",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "拆分图和表",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "清理Markdown内容": {
+      "main": [
+        [
+          {
+            "node": "聚合节点",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "聚合节点": {
+      "main": [
+        [
+          {
+            "node": "准备综述内容",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "准备综述内容": {
+      "main": [
+        [
+          {
+            "node": "AI文献综述",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Google Gemini Chat Model": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "AI文献综述",
+            "type": "ai_languageModel",
+            "index": 0
+          },
+          {
+            "node": "去AI痕迹",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "AI文献综述": {
+      "main": [
+        [
+          {
+            "node": "生成MD文件（未去AI）",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "去AI痕迹",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "去AI痕迹": {
+      "main": [
+        [
+          {
+            "node": "生成MD文件（去AI）",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "生成MD文件（未去AI）": {
+      "main": [
+        [
+          {
+            "node": "合并两份综述",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "生成MD文件（去AI）": {
+      "main": [
+        [
+          {
+            "node": "合并两份综述",
+            "type": "main",
+            "index": 1
+          }
+        ]
+      ]
+    },
+    "拆分图和表": {
+      "main": [
+        [
+          {
+            "node": "筛选表格",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "筛选图片",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "筛选图片": {
+      "main": [
+        [
+          {
+            "node": "下载图片",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "下载图片": {
+      "main": [
+        [
+          {
+            "node": "重命名图片文件",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "重命名图片文件": {
+      "main": [
+        [
+          {
+            "node": "合并图表",
+            "type": "main",
+            "index": 1
+          }
+        ]
+      ]
+    },
+    "筛选表格": {
+      "main": [
+        [
+          {
+            "node": "表格转HTML（生成文件）",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "表格转HTML（生成文件）": {
+      "main": [
+        [
+          {
+            "node": "重命名表格文件",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "重命名表格文件": {
+      "main": [
+        [
+          {
+            "node": "合并图表",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "合并两份综述": {
+      "main": [
+        [
+          {
+            "node": "合并全部交付物",
+            "type": "main",
+            "index": 1
+          }
+        ]
+      ]
+    },
+    "合并全部交付物": {
+      "main": [
+        [
+          {
+            "node": "合并为单一Item（用于压缩）",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "合并为单一Item（用于压缩）": {
+      "main": [
+        [
+          {
+            "node": "打包ZIP（交付包）",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "合并图表": {
+      "main": [
+        [
+          {
+            "node": "合并全部交付物",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "pinData": {
+    "AI文献综述": [
+      {
+        "output": "# 学术文献综述报告\n**论文数量**：10篇\n\n## 摘要\n本综述旨在探讨大语言模型(LLMs)在自然语言处理(NLP)领域的应用与进展，并着重分析其面临的挑战与未来的发展方向。综述范围限定在所提供的10篇文献内，主要涵盖LLMs在中文自然语言处理任务中的应用[1]、深度学习模型在NLP中的作用[2]、知识探测技术在LLMs中的应用[3]、以及事实核查和可信度评估等关键领域[4]。文献调研时间范围为2017年至2025年。主要结论包括：LLMs在文本生成、机器翻译和文本分析等任务中表现出强大的能力，但同时也面临着知识幻觉、可解释性差、计算成本高等问题[1][2][3][4]。未来的研究方向将集中于提升模型的效率、可信度和安全性，并探索新的架构和训练方法[1][2][3][4]。\n\n## 关键词\n大语言模型, 自然语言处理, 知识探测, 事实核查, 提示工程\n\n## 1 引言\n近年来，大型语言模型（LLMs）已成为自然语言处理（NLP）领域的研究热点。这些模型通过Transformer架构和大规模数据训练，在语言理解和生成方面取得了显著进展[1][2]。然而，LLMs也面临着诸多挑战，如中文NLP的特殊性、知识幻觉和可解释性问题[1][3][4]。本综述旨在探讨LLMs在NLP领域的应用与优化，并分析其面临的挑战与未来的发展方向。综述范围仅限于提供的10篇文献，主要包括LLMs在中文NLP任务中的应用、深度学习模型在NLP中的作用、知识探测技术在LLMs中的应用、以及事实核查和可信度评估等关键领域。本文结构如下：首先界定核心概念与理论基础，然后梳理研究进展，接着评述当前研究的共识、争议与不足，最后展望未来研究方向。\n\n## 2 概念界定与理论基础\n\n### 2.1 核心概念界定\n- **大语言模型 (LLM)**：指具有数百万到数千亿参数的深度神经网络，通过大规模语料库的训练，能够理解、生成和处理人类语言[1][2]。\n- **自然语言处理 (NLP)**：是人工智能的一个分支，旨在使计算机能够理解、解释和生成人类语言[2]。\n- **知识探测 (Knowledge Probing)**：一种用于评估LLMs内部存储知识的方法，通过设计特定的任务来检验模型是否具备相关的知识[3]。\n- **事实核查 (Fact-Checking)**：验证LLMs生成内容的真实性和准确性的过程，旨在减少或消除模型产生“幻觉”的可能性[4]。\n\n### 2.2 关键方法范式与分析框架\nTransformer架构是LLMs的核心，它使用自注意力机制来捕捉长距离依赖关系，并支持并行计算，从而显著提高了训练效率[1]。知识探测技术通过设计各种prompt模板，来评估LLMs对特定知识的掌握程度[3]。检索增强生成（RAG）框架通过结合外部知识库，提高LLMs生成内容的准确性和可靠性[4]。\n\n![The overview of KnowProb](https://cdn-mineru.openxlab.org.cn/result/2025-12-30/274792e4-18c1-46cd-ad72-d51d3840b16e/71c388194974dc259d68811816337f89d5edc3a3b8db8dd7e593072ae4436970.jpg)\n图1 KnowProb 概述\n\n图1展示了KnowProb的整体架构，该架构利用语义框架对文本之外的隐藏知识进行建模，包括知识生成和知识探测过程[3]。\n\n## 3 研究进展（以样本文献为证据）\n\n### 3.1 研究热点与问题谱系\n1.  **中文自然语言处理的特殊挑战**：与英文相比，中文在分词、语义理解和文化背景方面面临独特的挑战[1]。\n2.  **LLMs的知识幻觉问题**：LLMs可能生成看似合理但实际上不准确或虚假的信息，这限制了其在关键领域的应用[4]。\n3.  **模型可解释性与透明度**：理解LLMs的决策过程对于建立信任至关重要，但目前LLMs的可解释性仍然有限[3]。\n4.  **计算资源消耗**：LLMs的训练和部署需要大量的计算资源，这限制了其可访问性和可持续性[4]。\n5.  **提示工程的影响**：LLMs对提示语的敏感性，如何设计有效的提示语以提高模型性能是一个重要的研究方向[4]。\n6.  **模型鲁棒性**：LLMs在面对扰动或对抗性攻击时，性能可能会显著下降，因此提高模型的鲁棒性至关重要[4]。\n\n### 3.2 主要方向梳理与代表性证据\n1.  **LLMs在中文文本生成与对话系统中的应用**：GPT在内容创作方面表现出色，ERNIE在文化理解方面更具优势，而Kimi则擅长长文本处理[1]。对话系统也广泛应用于客户服务和教育领域[1]。局限在于对中文文化理解的深度不够[1]。\n2.  **LLMs在机器翻译中的应用**：GPT和Claude在翻译准确性方面表现相当，ERNIE在文化特定内容的翻译中表现出色，Kimi擅长长篇技术文档的翻译[1]。LLaMA的性能取决于微调，常用于法律和技术翻译[1]。\n3.  **LLMs在文本分析中的应用**：ERNIE在中文语义理解方面领先，Kimi擅长长篇分析文档，Claude在逻辑推理和信息提取方面表现更好[1]。LLaMA的开源性质使其更易于学术研究[1]。局限在于模型需要大量计算资源[1]。\n4.  **知识探测技术**：KnowProb是一种知识引导的探测方法，旨在探测LLMs是否理解文本背后的隐含知识[3]。实验表明，当前的小型和大型LLMs在捕捉文本背后的隐藏知识方面仍面临挑战[3]。局限在于需要构建高质量的标注数据集[3]。\n![An illustration of six different probing types](https://cdn-mineru.openxlab.org.cn/result/2025-12-30/274792e4-18c1-46cd-ad72-d51d3840b16e/b75d752d870a00eb280e7d01faf01861636a7d3a0b56026f3214d1d05b0807aa.jpg)\n图2 知识探测类型\n\n图2展示了六种不同的探测类型，包括内部FE（IFEs）的理解、外部FE（EFEs）的理解、相同FE（SFEs）的理解，以及内部FE推理（IFEsR）、外部FE推理（EFEsR）和框架到框架（FFR）的推理[3]。\n5.  **事实核查与可信度评估**：RAG通过结合外部知识源来提高LLMs生成内容的准确性[4]。instruction tuning、领域特定微调和多代理系统也有助于提高模型的可信度[4]。挑战在于缺乏标准化的评估指标，以及幻觉问题的影响[4]。\n\n### 3.3 方法与评测的演进线索（若样本允许）\nLLMs的发展经历了从基于规则的系统到统计模型，再到深度学习模型的演进[2]。早期的评估侧重于词汇和句法层面，而现在的评估更加关注语义理解、知识推理和可解释性[3][4]。评估指标也从传统的准确率、召回率和F1值，发展到BLEU、ROUGE、BERTScore等[2][4]。现在，基于LLMs自身的评估方法也开始兴起[4]。\n由于样本文献的限制，无法全面呈现LLMs方法与评测的演进线索，需要更多文献支撑。\n\n## 4 研究评述：共识、争议与不足\n\n### 4.1 共识与相对可靠的结论\n1.  LLMs在各种NLP任务中表现出色，包括文本生成、机器翻译和文本分析[1]。\n2.  Transformer架构是LLMs的核心，自注意力机制是其关键组成部分[1][2]。\n3.  RAG是一种有效的提高LLMs生成内容准确性的方法[4]。\n4.  Instruction tuning和领域特定微调可以提高LLMs在特定任务上的性能[4]。\n5.  LLMs面临着知识幻觉、可解释性差、计算成本高等问题[3][4]。\n6.  利用多模型协同（如KnowProb）可以提高对LLM知识掌握程度的评估效果[3]。(主要来自单篇文献[3])\n\n### 4.2 分歧、争议与证据冲突\n1.  **LLMs是否真正理解语言**：一些研究认为LLMs只是在模仿人类语言，缺乏真正的理解能力[3][4]，而另一些研究则认为LLMs已经具备了一定的推理和泛化能力[1]。信息缺失，无法解释冲突来源。\n2.  **Instruction tuning的本质**：一些研究认为instruction tuning赋予了LLMs新的能力[1]，而另一些研究则认为它只是更好地利用了模型已有的知识[7]。信息缺失，无法解释冲突来源。\n\n### 4.3 研究空白清单\n| 空白/不足点 | 表现形式 | 影响 | 来自哪些文献的\"缺口线索\"([ID]) | 可行研究切口 |\n|---|---|---|---|---|\n| 缺乏标准化的评估指标 | 不同的研究使用不同的评估指标，难以进行直接比较 | 影响研究结果的可比性和可重复性 | [4] | 开发统一的评估框架和指标体系 |\n| 幻觉问题 | LLMs生成不真实或不一致的信息 | 降低了LLMs在关键任务中的可信度 | [4] | 探索更有效的知识注入和事实核查方法 |\n| 可解释性差 | 难以理解LLMs的决策过程 | 限制了LLMs在需要高透明度的场景中的应用 | [3] | 研究LLMs内部机制，开发可解释性工具 |\n| 计算资源消耗大 | LLMs的训练和部署成本高昂 | 限制了LLMs的广泛应用 | [4] | 探索更高效的模型压缩和推理技术 |\n| 缺乏对中文文化背景的深入理解 | LLMs在处理中文任务时，对文化背景的理解不足 | 影响了LLMs在中文特定场景下的应用效果 | [1] | 引入更多中文文化相关的知识和训练数据 |\n| 无法进行有效 long context 知识检索推理 | 检索到的知识与目标任务关联度低，推理链较长后容易出错 | 影响了LLMs对复杂问题判断的准确性 | [3] | 针对 long context 任务设计高效的知识检索和表征方法，同时优化模型结构，减少推理过程中的信息损失。 |\n\n表1 研究空白清单\n\n## 5 研究展望（必须可执行、可验证）\n1.  **依据**：现有LLMs在处理中文NLP任务时，对文化背景的理解不足[1]。\n    - **研究问题**：如何提高LLMs对中文文化背景的理解能力？\n    - **方法/数据**：引入更多中文文化相关的知识图谱和训练数据[1]；未在样本文献中明确报告，可作为待验证方案。\n    - **可验证指标/验收方式**：在中文文本生成、机器翻译等任务上，评估模型生成内容的文化贴合度和准确性；信息缺失。\n2.  **依据**：当前LLMs存在知识幻觉问题，影响了其可信度[4]。\n    - **研究问题**：如何有效减少LLMs生成知识幻觉？\n    - **方法/数据**：结合RAG框架，利用外部知识库进行事实核查[4]；未在样本文献中明确报告，可作为待验证方案。\n    - **可验证指标/验收方式**：评估LLMs生成内容的事实准确率和一致性；信息缺失。\n3.  **依据**：目前LLMs的可解释性较差[3]。\n    - **研究问题**：如何提高LLMs的可解释性？\n    - **方法/数据**：开发可视化工具，帮助理解LLMs的决策过程[3]；未在样本文献中明确报告，可作为待验证方案。\n    - **可验证指标/验收方式**：评估LLMs生成解释的质量和与实际决策的相关性；信息缺失。\n4.  **依据**：LLMs需要大量的计算资源[4]。\n    - **研究问题**：如何降低LLMs的计算成本？\n    - **方法/数据**：探索模型压缩技术，如量化、剪枝和知识蒸馏[4]；未在样本文献中明确报告，可作为待验证方案。\n    - **可验证指标/验收方式**：评估模型压缩后的性能损失和推理速度提升；信息缺失。\n5.  **依据**：LLMs在长文本处理中存在信息损失[3]。\n    - **研究问题**：如何提高LLMs对长文本的处理能力？\n    - **方法/数据**：研究长文本建模方法，如分层注意力机制和记忆网络[3]；未在样本文献中明确报告，可作为待验证方案。\n    - **可验证指标/验收方式**：评估模型在长文本摘要、问答等任务上的性能；信息缺失。\n\n## 6 结论\nLLMs在NLP领域取得了显著进展，但在中文理解、可解释性和资源消耗等方面仍面临挑战。RAG框架和instruction tuning是提高模型性能和可信度的有效途径。未来的研究方向包括：提升中文文化背景理解、减少知识幻觉、提高可解释性、降低计算成本、以及优化长文本处理能力。最大的瓶颈在于如何平衡模型性能与可解释性及资源消耗。下一步的优先方向是探索高效的模型压缩和推理技术，并在模型设计中融入更多可解释性元素，从而推动LLMs在实际应用中发挥更大的作用。\n\n## 参考文献\n[1] Z. Xu, \"Application and Comparative Analysis of Mainstream Large Language Models in Chinese Natural Language Processing Tasks,\" in *Proc. Int. Conf. Mach. Learn. Autom.*, 2024.\n[2] R. S. Othman and I. M. Ibrahim, \"Deep Learning for Natural Language Processing: A Review of Models and Applications,\" 2025.\n[3] Y. Zhao, H. Xu, Z. Wang, X. Li, J. Liang, and R. Li, \"Explaining Black-box Language Models with Knowledge Probing Systems: A Post-hoc Explanation Perspective,\" 2025.\n[4] S. S. Rahman, M. A. Islam, M. M. Alam, M. Zeba, M. A. Rahman, S. S. Chowa, M. A. K. Raiaan, and S. Azam, \"Hallucination to Truth: A Review of Fact-Checking and Factuality Evaluation in Large Language Models,\" 2025.\n[5] Y. Xia, P. H. L. de Araujo, K. Zaporojets, and B. Roth, \"Influences on LLM Calibration: A Study of Response Agreement, Loss Functions, and Prompt Styles,\" 2025.\n[6] C. Zhao, X. Wang, Y. Huang, J. Lu, and Z. Liu, \"TASE: Token Awareness and Structured Evaluation for Multilingual Language Models,\" 2025.\n[7] I. Bigoulaeva, H. T. Madabushi, and I. Gurevych, \"The Inherent Limits of Pretrained LLMs: The Unexpected Convergence of Instruction Tuning and In-Context Learning Capabilities,\" 2025.\n[8] M. Seleznyov, M. Chaichuk, G. Ershov, A. Panchenko, E. Tutubalina, and O. Somov, \"When Punctuation Matters: A Large-Scale Comparison of Prompt Robustness Methods for LLMs,\" 2025.\n[9] M. Ren, \"Advancements and Applications of Large Language Models in Natural Language Processing: A Comprehensive Review,\" in *Proc. Int. Conf. Mach. Learn. Autom.*, 2024.\n[10] B. Raimondi and M. Gabbrielli, \"Exploiting Primacy Effect To Improve Large Language Models,\" 2025.\n"
+      }
+    ],
+    "去AI痕迹": [
+      {
+        "output": "# 学术文献综述报告\n**论文数量**：10篇\n\n## 摘要\n本文梳理了所提供的10篇文献，探讨大语言模型(LLMs)在自然语言处理(NLP)领域的应用与进展，并着重分析其面临的挑战与未来的发展方向。综述范围限定在提供的10篇文献内，主要涵盖LLMs在中文自然语言处理任务中的应用[1]、深度学习模型在NLP中的作用[2]、知识探测技术在LLMs中的应用[3]、以及事实核查和可信度评估等关键领域[4]。文献调研时间范围为2017年至2025年。主要结论包括：LLMs在文本生成、机器翻译和文本分析等任务中表现出强大的能力，但同时也面临着知识幻觉、可解释性差、计算成本高等问题[1][2][3][4]。未来的研究方向将集中于提升模型的效率、可信度和安全性，并探索新的架构和训练方法[1][2][3][4]。\n\n## 关键词\n大语言模型, 自然语言处理, 知识探测, 事实核查, 提示工程\n\n## 1 引言\n大型语言模型（LLMs）通过Transformer架构和大规模数据训练，在语言理解和生成方面取得了显著进展，已成为自然语言处理（NLP）领域的研究热点[1][2]。然而，LLMs也面临着诸多挑战，如中文NLP的特殊性、知识幻觉和可解释性问题[1][3][4]。本文旨在探讨LLMs在NLP领域的应用与优化，并分析其面临的挑战与未来的发展方向。综述范围仅限于提供的10篇文献，主要包括LLMs在中文NLP任务中的应用、深度学习模型在NLP中的作用、知识探测技术在LLMs的应用、以及事实核查和可信度评估等关键领域。本文结构如下：首先界定核心概念与理论基础，然后梳理研究进展，接着评述当前研究的共识、争议与不足，最后展望未来研究方向。\n\n## 2 概念界定与理论基础\n\n### 2.1 核心概念界定\n- **大语言模型 (LLM)**：指具有数百万到数千亿参数的深度神经网络，通过大规模语料库的训练，能够理解、生成和处理人类语言[1][2]。\n- **自然语言处理 (NLP)**：是人工智能的一个分支，旨在使计算机能够理解、解释和生成人类语言[2]。\n- **知识探测 (Knowledge Probing)**：一种用于评估LLMs内部存储知识的方法，通过设计特定的任务来检验模型是否具备相关的知识[3]。\n- **事实核查 (Fact-Checking)**：验证LLMs生成内容的真实性和准确性的过程，旨在减少或消除模型产生“幻觉”的可能性[4]。\n\n### 2.2 关键方法范式与分析框架\nTransformer架构是LLMs的核心，它使用自注意力机制来捕捉长距离依赖关系，并支持并行计算，从而显著提高了训练效率[1]。知识探测技术通过设计各种prompt模板，来评估LLMs对特定知识的掌握程度[3]。检索增强生成（RAG）框架通过结合外部知识库，提高LLMs生成内容的准确性和可靠性[4]。\n\n![The overview of KnowProb](https://cdn-mineru.openxlab.org.cn/result/2025-12-30/274792e4-18c1-46cd-ad72-d51d3840b16e/71c388194974dc259d68811816337f89d5edc3a3b8db8dd7e593072ae4436970.jpg)\n图1 KnowProb 概述\n\n图1展示了KnowProb的整体架构，该架构利用语义框架对文本之外的隐藏知识进行建模，包括知识生成和知识探测过程[3]。\n\n## 3 研究进展（以样本文献为证据）\n\n### 3.1 研究热点与问题谱系\n1.  **中文自然语言处理的特殊挑战**：与英文相比，中文在分词、语义理解和文化背景方面面临独特的挑战[1]。\n2.  **LLMs的知识幻觉问题**：LLMs可能生成看似合理但实际上不准确或虚假的信息，这限制了其在关键领域的应用[4]。\n3.  **模型可解释性与透明度**：理解LLMs的决策过程对于建立信任至关重要，但目前LLMs的可解释性仍然有限[3]。\n4.  **计算资源消耗**：LLMs的训练和部署需要大量的计算资源，这限制了其可访问性和可持续性[4]。\n5.  **提示工程的影响**：LLMs对提示语的敏感性，如何设计有效的提示语以提高模型性能是一个重要的研究方向[4]。\n6.  **模型鲁棒性**：LLMs在面对扰动或对抗性攻击时，性能可能会显著下降，因此提高模型的鲁棒性至关重要[4]。\n\n### 3.2 主要方向梳理与代表性证据\n1.  **LLMs在中文文本生成与对话系统中的应用**：[1]指出，GPT在内容创作方面表现出色，ERNIE在文化理解方面更具优势，而Kimi则擅长长文本处理。对话系统也广泛应用于客户服务和教育领域[1]。需要指出的是，其局限在于对中文文化理解的深度不够[1]。\n2.  **LLMs在机器翻译中的应用**：[1]的研究表明，GPT和Claude在翻译准确性方面表现相当，ERNIE在文化特定内容的翻译中表现出色，Kimi擅长长篇技术文档的翻译。LLaMA的性能取决于微调，常用于法律和技术翻译[1]。\n3.  **LLMs在文本分析中的应用**：[1]的实验结果显示，ERNIE在中文语义理解方面领先，Kimi擅长长篇分析文档，Claude在逻辑推理和信息提取方面表现更好。LLaMA的开源性质使其更易于学术研究[1]。需要指出的是，模型的局限在于需要大量计算资源[1]。\n4.  **知识探测技术**：KnowProb是一种知识引导的探测方法，旨在探测LLMs是否理解文本背后的隐含知识[3]。实验表明，当前的小型和大型LLMs在捕捉文本背后的隐藏知识方面仍面临挑战[3]。其局限在于需要构建高质量的标注数据集[3]。\n![An illustration of six different probing types](https://cdn-mineru.openxlab.org.cn/result/2025-12-30/274792e4-18c1-46cd-ad72-d51d3840b16e/b75d752d870a00eb280e7d01faf01861636a7d3a0b56026f3214d1d05b0807aa.jpg)\n图2 知识探测类型\n\n图2展示了六种不同的探测类型，包括内部FE（IFEs）的理解、外部FE（EFEs）的理解、相同FE（SFEs）的理解，以及内部FE推理（IFEsR）、外部FE推理（EFEsR）和框架到框架（FFR）的推理[3]。\n5.  **事实核查与可信度评估**：RAG通过结合外部知识源来提高LLMs生成内容的准确性[4]。instruction tuning、领域特定微调和多代理系统也有助于提高模型的可信度[4]。该方向的挑战在于缺乏标准化的评估指标，以及幻觉问题的影响[4]。\n\n### 3.3 方法与评测的演进线索（若样本允许）\nLLMs的发展经历了从基于规则的系统到统计模型，再到深度学习模型的演进[2]。早期的评估侧重于词汇和句法层面，而现在的评估更加关注语义理解、知识推理和可解释性[3][4]。评估指标也从传统的准确率、召回率和F1值，发展到BLEU、ROUGE、BERTScore等[2][4]。现在，基于LLMs自身的评估方法也开始兴起[4]。\n由于样本文献的限制，无法全面呈现LLMs方法与评测的演进线索，需要更多文献支撑。\n\n## 4 研究评述：共识、争议与不足\n\n### 4.1 共识与相对可靠的结论\n1.  LLMs在文本生成、机器翻译和文本分析等各种NLP任务中表现出色[1]。\n2.  Transformer架构是LLMs的核心，自注意力机制是其关键组成部分[1][2]。\n3.  RAG是一种提高LLMs生成内容准确性的有效方法[4]。\n4.  Instruction tuning和领域特定微调可以提高LLMs在特定任务上的性能[4]。\n5.  LLMs面临着知识幻觉、可解释性差、计算成本高等问题[3][4]。\n6.  [3]的研究表明，利用多模型协同（如KnowProb）可以提高对LLM知识掌握程度的评估效果。\n\n### 4.2 分歧、争议与证据冲突\n1.  **LLMs是否真正理解语言**：一些研究认为LLMs只是在模仿人类语言，缺乏真正的理解能力[3][4]，而另一些研究则认为LLMs已经具备了一定的推理和泛化能力[1]。信息缺失，无法解释冲突来源。\n2.  **Instruction tuning的本质**：一些研究认为instruction tuning赋予了LLMs新的能力[1]，而另一些研究则认为它只是更好地利用了模型已有的知识[7]。信息缺失，无法解释冲突来源。\n\n### 4.3 研究空白清单\n| 空白/不足点 | 表现形式 | 影响 | 来自哪些文献的\"缺口线索\"([ID]) | 可行研究切口 |\n|---|---|---|---|---|\n| 缺乏标准化的评估指标 | 不同的研究使用不同的评估指标，难以进行直接比较 | 影响研究结果的可比性和可重复性 | [4] | 开发统一的评估框架和指标体系 |\n| 幻觉问题 | LLMs生成不真实或不一致的信息 | 降低了LLMs在关键任务中的可信度 | [4] | 探索更有效的知识注入和事实核查方法 |\n| 可解释性差 | 难以理解LLMs的决策过程 | 限制了LLMs在需要高透明度的场景中的应用 | [3] | 研究LLMs内部机制，开发可解释性工具 |\n| 计算资源消耗大 | LLMs的训练和部署成本高昂 | 限制了LLMs的广泛应用 | [4] | 探索更高效的模型压缩和推理技术 |\n| 缺乏对中文文化背景的深入理解 | LLMs在处理中文任务时，对文化背景的理解不足 | 影响了LLMs在中文特定场景下的应用效果 | [1] | 引入更多中文文化相关的知识和训练数据 |\n| 无法进行有效 long context 知识检索推理 | 检索到的知识与目标任务关联度低，推理链较长后容易出错 | 影响了LLMs对复杂问题判断的准确性 | [3] | 针对 long context 任务设计高效的知识检索和表征方法，同时优化模型结构，减少推理过程中的信息损失 |\n\n表1 研究空白清单\n\n## 5 研究展望（必须可执行、可验证）\n1.  **依据**：现有LLMs在处理中文NLP任务时，对文化背景的理解不足[1]。\n    - **研究问题**：如何提高LLMs对中文文化背景的理解能力？\n    - **方法/数据**：引入更多中文文化相关的知识图谱和训练数据[1]；未在样本文献中明确报告，可作为待验证方案。\n    - **可验证指标/验收方式**：信息缺失。\n2.  **依据**：当前LLMs存在知识幻觉问题，影响了其可信度[4]。\n    - **研究问题**：如何有效减少LLMs生成知识幻觉？\n    - **方法/数据**：结合RAG框架，利用外部知识库进行事实核查[4]；未在样本文献中明确报告，可作为待验证方案。\n    - **可验证指标/验收方式**：信息缺失。\n3.  **依据**：目前LLMs的可解释性较差[3]。\n    - **研究问题**：如何提高LLMs的可解释性？\n    - **方法/数据**：开发可视化工具，帮助理解LLMs的决策过程[3]；未在样本文献中明确报告，可作为待验证方案。\n    - **可验证指标/验收方式**：信息缺失。\n4.  **依据**：LLMs需要大量的计算资源[4]。\n    - **研究问题**：如何降低LLMs的计算成本？\n    - **方法/数据**：探索模型压缩技术，如量化、剪枝和知识蒸馏[4]；未在样本文献中明确报告，可作为待验证方案。\n    - **可验证指标/验收方式**：信息缺失。\n5.  **依据**：LLMs在长文本处理中存在信息损失[3]。\n    - **研究问题**：如何提高LLMs对长文本的处理能力？\n    - **方法/数据**：研究长文本建模方法，如分层注意力机制和记忆网络[3]；未在样本文献中明确报告，可作为待验证方案。\n    - **可验证指标/验收方式**：信息缺失。\n\n## 6 结论\nLLMs在NLP领域取得了显著进展，但在中文理解、可解释性和资源消耗等方面仍面临挑战。RAG框架和instruction tuning是提高模型性能和可信度的有效途径。未来的研究方向包括：提升中文文化背景理解、减少知识幻觉、提高可解释性、降低计算成本、以及优化长文本处理能力。如何平衡模型性能与可解释性及资源消耗是关键瓶颈。建议下一步优先探索高效的模型压缩和推理技术，并在模型设计中融入更多可解释性元素，从而推动LLMs在实际应用中发挥更大的作用。\n\n## 参考文献\n[1] Z. Xu, \"Application and Comparative Analysis of Mainstream Large Language Models in Chinese Natural Language Processing Tasks,\" in *Proc. Int. Conf. Mach. Learn. Autom.*, 2024.\n[2] R. S. Othman and I. M. Ibrahim, \"Deep Learning for Natural Language Processing: A Review of Models and Applications,\" 2025.\n[3] Y. Zhao, H. Xu, Z. Wang, X. Li, J. Liang, and R. Li, \"Explaining Black-box Language Models with Knowledge Probing Systems: A Post-hoc Explanation Perspective,\" 2025.\n[4] S. S. Rahman, M. A. Islam, M. M. Alam, M. Zeba, M. A. Rahman, S. S. Chowa, M. A. K. Raiaan, and S. Azam, \"Hallucination to Truth: A Review of Fact-Checking and Factuality Evaluation in Large Language Models,\" 2025.\n[5] Y. Xia, P. H. L. de Araujo, K. Zaporojets, and B. Roth, \"Influences on LLM Calibration: A Study of Response Agreement, Loss Functions, and Prompt Styles,\" 2025.\n[6] C. Zhao, X. Wang, Y. Huang, J. Lu, and Z. Liu, \"TASE: Token Awareness and Structured Evaluation for Multilingual Language Models,\" 2025.\n[7] I. Bigoulaeva, H. T. Madabushi, and I. Gurevych, \"The Inherent Limits of Pretrained LLMs: The Unexpected Convergence of Instruction Tuning and In-Context Learning Capabilities,\" 2025.\n[8] M. Seleznyov, M. Chaichuk, G. Ershov, A. Panchenko, E. Tutubalina, and O. Somov, \"When Punctuation Matters: A Large-Scale Comparison of Prompt Robustness Methods for LLMs,\" 2025.\n[9] M. Ren, \"Advancements and Applications of Large Language Models in Natural Language Processing: A Comprehensive Review,\" in *Proc. Int. Conf. Mach. Learn. Autom.*, 2024.\n[10] B. Raimondi and M. Gabbrielli, \"Exploiting Primacy Effect To Improve Large Language Models,\" 2025.\n"
+      }
+    ]
+  },
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "instanceId": "26447db524178360e5852b10e7b3bd3228b2fb78213aa3950791f088033e32a4"
+  }
+}

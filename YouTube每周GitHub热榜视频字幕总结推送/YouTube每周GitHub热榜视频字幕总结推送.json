@@ -1,0 +1,6141 @@
+{
+  "name": "YouTube每周GitHub热榜视频字幕总结推送",
+  "nodes": [
+    {
+      "parameters": {
+        "chatId": "=8557662284",
+        "text": "={{ $json.text }}",
+        "additionalFields": {}
+      },
+      "id": "b6fd9629-c523-4bc7-9027-5a7a2495e297",
+      "name": "Telegram 推送",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.1,
+      "position": [
+        304,
+        432
+      ],
+      "webhookId": "d2adc70e-06c6-4965-be53-07c661f8fad9",
+      "credentials": {
+        "telegramApi": {
+          "id": "mos673fwr5EvHVs2",
+          "name": "Telegram account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "pollTimes": {
+          "item": [
+            {
+              "mode": "everyHour"
+            }
+          ]
+        },
+        "feedUrl": "https://www.youtube.com/feeds/videos.xml?channel_id=UCXLV-KfDQAFUJ_as9H1Lfbw"
+      },
+      "id": "78312a8c-beac-4541-9365-94112640931f",
+      "name": "RSS 订阅 (IT咖啡馆)",
+      "type": "n8n-nodes-base.rssFeedReadTrigger",
+      "typeVersion": 1,
+      "position": [
+        -592,
+        432
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "getTranscript",
+        "videoUrl": "={{ $json.link }}"
+      },
+      "id": "97aa9abc-eb38-4b91-a836-65b26929b28f",
+      "name": "Supadata 获取字幕",
+      "type": "n8n-nodes-supadata.supadata",
+      "typeVersion": 1,
+      "position": [
+        -400,
+        432
+      ],
+      "credentials": {
+        "supadataApi": {
+          "id": "uuGkzQRF95uA3D5B",
+          "name": "Supadata account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "=# Role\n你是一位世界顶尖的技术趋势分析师和资深科技媒体主编。你擅长从碎片化的视频字幕中捕捉最前沿的技术信号，并将其转化为极具洞察力的硬核技术周刊。\n\n# Context\n视频标题：{{ $node[\"RSS 订阅 (IT咖啡馆)\"].json[\"title\"] }}\n视频链接：{{ $node[\"RSS 订阅 (IT咖啡馆)\"].json[\"link\"] }}\n原始字幕流：\n{{ $json.content.map(i => i.text).join('') }}\n\n# Analysis Requirements (深度分析要求)\n1. **硬核拆解**：不要只做表面总结，要挖掘视频中提到的具体技术架构、模型参数、开源协议或核心创新点。\n2. **项目识别**：精准提取视频中提到的所有 GitHub 项目名称，并尝试根据上下文还原其功能。\n3. **趋势洞察**：分析这些技术点背后的行业趋势（例如：为什么这个架构正在取代 Transformer？）。\n4. **犀利点评**：给出具有“毒辣”眼光和专业深度的评价，避免官话套话。\n\n# [OUTPUT TEMPLATE]\n\n## **🚀 技术前哨站 | {{ $node[\"RSS 订阅 (IT咖啡馆)\"].json[\"title\"] }}**\n\n### **💡 核心洞察 (Executive Summary)**\n> [用一段极具吸引力的文字，总结本视频最值得关注的技术突破或行业变动]\n\n### **� 深度解析 (Tech Deep Dive)**\n- **关键项目/技术**：`[项目名]` - [一句话描述核心价值]\n- **核心原理**：[简述其背后的技术逻辑或创新之处]\n- **应用场景**：[开发者或企业可以如何利用它？]\n\n### **📈 行业风向标 (Trend Radar)**\n- **本周关键词**：[关键词1], [关键词2], [关键词3]\n- **趋势研判**：[基于视频内容，判断该领域未来的发展方向]\n\n### **🧠 首席分析师点评 (Analyst's View)**\n[此处填写一段不少于 100 字的深度点评，要求观点鲜明、语言犀利、直击痛点]\n\n---\n*� 报告由 AI 科技周刊助手基于视频原声自动生成 | [查看原视频]({{ $node[\"RSS 订阅 (IT咖啡馆)\"].json[\"link\"] }})*",
+        "options": {}
+      },
+      "id": "7445a168-c1a6-4f9c-a4cc-7c6ac8ca4142",
+      "name": "AI 内容总结",
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 3,
+      "position": [
+        -176,
+        432
+      ]
+    },
+    {
+      "parameters": {
+        "options": {}
+      },
+      "id": "c6eaae51-6b97-4c3d-a40a-e85030f49a82",
+      "name": "Google Gemini Model",
+      "type": "@n8n/n8n-nodes-langchain.lmChatGoogleGemini",
+      "typeVersion": 1,
+      "position": [
+        -176,
+        656
+      ],
+      "credentials": {
+        "googlePalmApi": {
+          "id": "Ss5peKll9ukhETrd",
+          "name": "Google Gemini(PaLM) Api account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// 调整格式：确保输出符合 Telegram 的 Markdown 规范\nconst aiOutput = $node[\"AI 内容总结\"].json[\"output\"];\n\n// 这里可以进行一些字符串替换或格式美化\nconst formattedText = aiOutput\n  .replace(/#/g, '') // 移除多余的 # 号，Telegram 不支持大标题语法\n  .trim();\n\nreturn [{\n  json: {\n    text: formattedText\n  }\n}];"
+      },
+      "id": "91814faf-4b0f-4154-ad36-e5720b699064",
+      "name": "调整格式",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        128,
+        432
+      ]
+    }
+  ],
+  "pinData": {
+    "Supadata 获取字幕": [
+      {
+        "json": {
+          "lang": "zh",
+          "availableLangs": [
+            "zh"
+          ],
+          "content": [
+            {
+              "text": "K",
+              "offset": 0,
+              "duration": 1500
+            },
+            {
+              "text": "ith",
+              "offset": 360,
+              "duration": 1500
+            },
+            {
+              "text": "ub 一",
+              "offset": 460,
+              "duration": 1500
+            },
+            {
+              "text": "周 热",
+              "offset": 840,
+              "duration": 1500
+            },
+            {
+              "text": "点 汇",
+              "offset": 1100,
+              "duration": 1500
+            },
+            {
+              "text": "总 第",
+              "offset": 1300,
+              "duration": 1500
+            },
+            {
+              "text": "97 期",
+              "offset": 1700,
+              "duration": 1500
+            },
+            {
+              "text": "本 期",
+              "offset": 2360,
+              "duration": 1500
+            },
+            {
+              "text": "的 内",
+              "offset": 3040,
+              "duration": 1500
+            },
+            {
+              "text": "容 包括",
+              "offset": 3280,
+              "duration": 1500
+            },
+            {
+              "text": "了 自",
+              "offset": 3720,
+              "duration": 1500
+            },
+            {
+              "text": "动 操",
+              "offset": 4140,
+              "duration": 1500
+            },
+            {
+              "text": "作 手",
+              "offset": 4480,
+              "duration": 1500
+            },
+            {
+              "text": "机 的",
+              "offset": 4880,
+              "duration": 1500
+            },
+            {
+              "text": "A",
+              "offset": 5160,
+              "duration": 1500
+            },
+            {
+              "text": "gent",
+              "offset": 5320,
+              "duration": 1500
+            },
+            {
+              "text": "AI 化",
+              "offset": 5520,
+              "duration": 1500
+            },
+            {
+              "text": "架 构",
+              "offset": 6300,
+              "duration": 1500
+            },
+            {
+              "text": "图 AI",
+              "offset": 6600,
+              "duration": 1500
+            },
+            {
+              "text": "编 程",
+              "offset": 7460,
+              "duration": 1500
+            },
+            {
+              "text": "的 指",
+              "offset": 7900,
+              "duration": 1500
+            },
+            {
+              "text": "导 看",
+              "offset": 8200,
+              "duration": 1500
+            },
+            {
+              "text": "板 的",
+              "offset": 8720,
+              "duration": 1500
+            },
+            {
+              "text": "工 具",
+              "offset": 9060,
+              "duration": 1500
+            },
+            {
+              "text": "够 语",
+              "offset": 9440,
+              "duration": 1500
+            },
+            {
+              "text": "言 的",
+              "offset": 10020,
+              "duration": 1500
+            },
+            {
+              "text": "游 戏",
+              "offset": 10340,
+              "duration": 1500
+            },
+            {
+              "text": "引 擎",
+              "offset": 10660,
+              "duration": 1500
+            },
+            {
+              "text": "和 巨",
+              "offset": 11020,
+              "duration": 1500
+            },
+            {
+              "text": "身 智",
+              "offset": 11520,
+              "duration": 1500
+            },
+            {
+              "text": "能 的",
+              "offset": 11880,
+              "duration": 1500
+            },
+            {
+              "text": "资 料",
+              "offset": 12140,
+              "duration": 1500
+            },
+            {
+              "text": "库 最",
+              "offset": 12380,
+              "duration": 1500
+            },
+            {
+              "text": "后 还是",
+              "offset": 13100,
+              "duration": 1500
+            },
+            {
+              "text": "分享 两",
+              "offset": 13560,
+              "duration": 1500
+            },
+            {
+              "text": "份 资",
+              "offset": 13900,
+              "duration": 1500
+            },
+            {
+              "text": "料 如果",
+              "offset": 14160,
+              "duration": 1500
+            },
+            {
+              "text": "觉得 内",
+              "offset": 14780,
+              "duration": 1500
+            },
+            {
+              "text": "容 不",
+              "offset": 15180,
+              "duration": 1500
+            },
+            {
+              "text": "错 也",
+              "offset": 15460,
+              "duration": 1500
+            },
+            {
+              "text": "别 忘",
+              "offset": 15800,
+              "duration": 1500
+            },
+            {
+              "text": "了 点",
+              "offset": 16120,
+              "duration": 1500
+            },
+            {
+              "text": "赞 和",
+              "offset": 16360,
+              "duration": 1500
+            },
+            {
+              "text": "关 注",
+              "offset": 16700,
+              "duration": 1500
+            },
+            {
+              "text": "那 我们",
+              "offset": 17000,
+              "duration": 1500
+            },
+            {
+              "text": "进 入",
+              "offset": 17380,
+              "duration": 1500
+            },
+            {
+              "text": "正 式",
+              "offset": 17620,
+              "duration": 1500
+            },
+            {
+              "text": "的 内",
+              "offset": 17840,
+              "duration": 1500
+            },
+            {
+              "text": "容 对",
+              "offset": 18080,
+              "duration": 2320
+            },
+            {
+              "text": "于 AI",
+              "offset": 20400,
+              "duration": 1500
+            },
+            {
+              "text": "手 机",
+              "offset": 20780,
+              "duration": 1500
+            },
+            {
+              "text": "大家都",
+              "offset": 21120,
+              "duration": 1500
+            },
+            {
+              "text": "会 有",
+              "offset": 21440,
+              "duration": 1500
+            },
+            {
+              "text": "自己 的",
+              "offset": 21760,
+              "duration": 1500
+            },
+            {
+              "text": "想 象",
+              "offset": 22080,
+              "duration": 1500
+            },
+            {
+              "text": "上 周",
+              "offset": 22500,
+              "duration": 1500
+            },
+            {
+              "text": "发 布",
+              "offset": 23120,
+              "duration": 1500
+            },
+            {
+              "text": "的 豆",
+              "offset": 23560,
+              "duration": 1500
+            },
+            {
+              "text": "包 手",
+              "offset": 23880,
+              "duration": 1500
+            },
+            {
+              "text": "机 可以",
+              "offset": 24220,
+              "duration": 1500
+            },
+            {
+              "text": "说 是",
+              "offset": 24740,
+              "duration": 1500
+            },
+            {
+              "text": "备 受",
+              "offset": 25040,
+              "duration": 1500
+            },
+            {
+              "text": "关 注",
+              "offset": 25300,
+              "duration": 1500
+            },
+            {
+              "text": "让 人",
+              "offset": 25640,
+              "duration": 1500
+            },
+            {
+              "text": "们 感",
+              "offset": 26100,
+              "duration": 1500
+            },
+            {
+              "text": "到了",
+              "offset": 26340,
+              "duration": 1500
+            },
+            {
+              "text": "AI 手",
+              "offset": 26600,
+              "duration": 1500
+            },
+            {
+              "text": "机 似",
+              "offset": 27120,
+              "duration": 1500
+            },
+            {
+              "text": "乎 又",
+              "offset": 27560,
+              "duration": 1500
+            },
+            {
+              "text": "进 了",
+              "offset": 27800,
+              "duration": 1500
+            },
+            {
+              "text": "一 步",
+              "offset": 28020,
+              "duration": 1500
+            },
+            {
+              "text": "那 这",
+              "offset": 28260,
+              "duration": 1500
+            },
+            {
+              "text": "一 周",
+              "offset": 28840,
+              "duration": 1500
+            },
+            {
+              "text": "开 源",
+              "offset": 29040,
+              "duration": 1500
+            },
+            {
+              "text": "的 方面",
+              "offset": 29620,
+              "duration": 1500
+            },
+            {
+              "text": "马 上",
+              "offset": 29960,
+              "duration": 1500
+            },
+            {
+              "text": "就 跟",
+              "offset": 30260,
+              "duration": 1500
+            },
+            {
+              "text": "上 了",
+              "offset": 30520,
+              "duration": 1500
+            },
+            {
+              "text": "智 朴",
+              "offset": 30900,
+              "duration": 1500
+            },
+            {
+              "text": "推 出",
+              "offset": 31260,
+              "duration": 1500
+            },
+            {
+              "text": "了",
+              "offset": 31700,
+              "duration": 1500
+            },
+            {
+              "text": "Open",
+              "offset": 31840,
+              "duration": 1500
+            },
+            {
+              "text": "A",
+              "offset": 32160,
+              "duration": 1500
+            },
+            {
+              "text": "uto",
+              "offset": 32380,
+              "duration": 1500
+            },
+            {
+              "text": "GL M",
+              "offset": 32540,
+              "duration": 1500
+            },
+            {
+              "text": "它 是",
+              "offset": 33100,
+              "duration": 1500
+            },
+            {
+              "text": "一个 基",
+              "offset": 33880,
+              "duration": 1500
+            },
+            {
+              "text": "于 A",
+              "offset": 34240,
+              "duration": 1500
+            },
+            {
+              "text": "uto",
+              "offset": 34580,
+              "duration": 1500
+            },
+            {
+              "text": "GL M",
+              "offset": 34700,
+              "duration": 1500
+            },
+            {
+              "text": "构 建",
+              "offset": 35200,
+              "duration": 1500
+            },
+            {
+              "text": "的 手",
+              "offset": 35580,
+              "duration": 1500
+            },
+            {
+              "text": "机 端",
+              "offset": 36020,
+              "duration": 1500
+            },
+            {
+              "text": "的 智",
+              "offset": 36420,
+              "duration": 1500
+            },
+            {
+              "text": "能 助",
+              "offset": 36820,
+              "duration": 1500
+            },
+            {
+              "text": "理 框",
+              "offset": 37100,
+              "duration": 1500
+            },
+            {
+              "text": "架 它",
+              "offset": 37340,
+              "duration": 1500
+            },
+            {
+              "text": "能 够",
+              "offset": 38000,
+              "duration": 1500
+            },
+            {
+              "text": "以 多",
+              "offset": 38340,
+              "duration": 1500
+            },
+            {
+              "text": "模 态",
+              "offset": 38780,
+              "duration": 1500
+            },
+            {
+              "text": "的 方",
+              "offset": 39060,
+              "duration": 1500
+            },
+            {
+              "text": "式 来",
+              "offset": 39320,
+              "duration": 1500
+            },
+            {
+              "text": "去 理",
+              "offset": 39640,
+              "duration": 1500
+            },
+            {
+              "text": "解 手",
+              "offset": 39960,
+              "duration": 1500
+            },
+            {
+              "text": "机 屏",
+              "offset": 40300,
+              "duration": 1500
+            },
+            {
+              "text": "幕 上",
+              "offset": 40620,
+              "duration": 1500
+            },
+            {
+              "text": "的 内",
+              "offset": 40820,
+              "duration": 1500
+            },
+            {
+              "text": "容 并",
+              "offset": 41080,
+              "duration": 1500
+            },
+            {
+              "text": "通 过",
+              "offset": 41740,
+              "duration": 1500
+            },
+            {
+              "text": "自 动",
+              "offset": 42100,
+              "duration": 1500
+            },
+            {
+              "text": "化 的",
+              "offset": 42440,
+              "duration": 1500
+            },
+            {
+              "text": "操 作",
+              "offset": 42660,
+              "duration": 1500
+            },
+            {
+              "text": "来 去",
+              "offset": 42980,
+              "duration": 1500
+            },
+            {
+              "text": "帮 助",
+              "offset": 43340,
+              "duration": 1500
+            },
+            {
+              "text": "用 户",
+              "offset": 43700,
+              "duration": 1500
+            },
+            {
+              "text": "完成 任",
+              "offset": 44040,
+              "duration": 1500
+            },
+            {
+              "text": "务 那",
+              "offset": 44600,
+              "duration": 1500
+            },
+            {
+              "text": "目前",
+              "offset": 45160,
+              "duration": 1500
+            },
+            {
+              "text": "可以",
+              "offset": 45400,
+              "duration": 1500
+            },
+            {
+              "text": "看到 网",
+              "offset": 45600,
+              "duration": 1500
+            },
+            {
+              "text": "上 有",
+              "offset": 46160,
+              "duration": 1500
+            },
+            {
+              "text": "很多 的",
+              "offset": 46400,
+              "duration": 1500
+            },
+            {
+              "text": "操 作",
+              "offset": 46820,
+              "duration": 1500
+            },
+            {
+              "text": "事 例",
+              "offset": 47180,
+              "duration": 1500
+            },
+            {
+              "text": "比如 在",
+              "offset": 47520,
+              "duration": 1500
+            },
+            {
+              "text": "美 团",
+              "offset": 48420,
+              "duration": 1500
+            },
+            {
+              "text": "上 去",
+              "offset": 48720,
+              "duration": 1500
+            },
+            {
+              "text": "点 一个",
+              "offset": 49060,
+              "duration": 1500
+            },
+            {
+              "text": "外 卖",
+              "offset": 49440,
+              "duration": 1500
+            },
+            {
+              "text": "或者 来",
+              "offset": 49780,
+              "duration": 1500
+            },
+            {
+              "text": "去 做",
+              "offset": 50420,
+              "duration": 1500
+            },
+            {
+              "text": "一些 购",
+              "offset": 50780,
+              "duration": 1500
+            },
+            {
+              "text": "物 的",
+              "offset": 51220,
+              "duration": 1500
+            },
+            {
+              "text": "对 比",
+              "offset": 51460,
+              "duration": 1500
+            },
+            {
+              "text": "工作 那",
+              "offset": 51740,
+              "duration": 1500
+            },
+            {
+              "text": "它 是",
+              "offset": 52520,
+              "duration": 1500
+            },
+            {
+              "text": "通 过",
+              "offset": 52920,
+              "duration": 1500
+            },
+            {
+              "text": "AD B",
+              "offset": 53240,
+              "duration": 1500
+            },
+            {
+              "text": "来 控",
+              "offset": 53720,
+              "duration": 1500
+            },
+            {
+              "text": "制 设",
+              "offset": 54200,
+              "duration": 1500
+            },
+            {
+              "text": "备 以",
+              "offset": 54540,
+              "duration": 1500
+            },
+            {
+              "text": "视 觉",
+              "offset": 55340,
+              "duration": 1500
+            },
+            {
+              "text": "语 言",
+              "offset": 55680,
+              "duration": 1500
+            },
+            {
+              "text": "去 进",
+              "offset": 55980,
+              "duration": 1500
+            },
+            {
+              "text": "行 屏",
+              "offset": 56400,
+              "duration": 1500
+            },
+            {
+              "text": "幕 的",
+              "offset": 56700,
+              "duration": 1500
+            },
+            {
+              "text": "感 知",
+              "offset": 56900,
+              "duration": 1500
+            },
+            {
+              "text": "然后 再",
+              "offset": 57240,
+              "duration": 1500
+            },
+            {
+              "text": "结 合",
+              "offset": 57900,
+              "duration": 1500
+            },
+            {
+              "text": "智 能",
+              "offset": 58300,
+              "duration": 1500
+            },
+            {
+              "text": "的 规",
+              "offset": 58620,
+              "duration": 1500
+            },
+            {
+              "text": "划 能",
+              "offset": 58860,
+              "duration": 1500
+            },
+            {
+              "text": "力 并",
+              "offset": 59160,
+              "duration": 1500
+            },
+            {
+              "text": "最 终",
+              "offset": 59640,
+              "duration": 1500
+            },
+            {
+              "text": "去 执",
+              "offset": 59980,
+              "duration": 1500
+            },
+            {
+              "text": "行 流",
+              "offset": 60500,
+              "duration": 1500
+            },
+            {
+              "text": "程 感",
+              "offset": 60820,
+              "duration": 1500
+            },
+            {
+              "text": "兴 趣",
+              "offset": 61420,
+              "duration": 1500
+            },
+            {
+              "text": "的话",
+              "offset": 61700,
+              "duration": 1500
+            },
+            {
+              "text": "可以",
+              "offset": 61840,
+              "duration": 1500
+            },
+            {
+              "text": "自己 找",
+              "offset": 62180,
+              "duration": 1500
+            },
+            {
+              "text": "一个 安",
+              "offset": 62600,
+              "duration": 1500
+            },
+            {
+              "text": "卓 的",
+              "offset": 62980,
+              "duration": 1500
+            },
+            {
+              "text": "手 机",
+              "offset": 63200,
+              "duration": 1500
+            },
+            {
+              "text": "然后 来",
+              "offset": 63480,
+              "duration": 1500
+            },
+            {
+              "text": "去 试",
+              "offset": 63860,
+              "duration": 1500
+            },
+            {
+              "text": "一下",
+              "offset": 64120,
+              "duration": 1500
+            },
+            {
+              "text": "Open",
+              "offset": 64460,
+              "duration": 1500
+            },
+            {
+              "text": "A",
+              "offset": 65160,
+              "duration": 1500
+            },
+            {
+              "text": "uto",
+              "offset": 65360,
+              "duration": 1500
+            },
+            {
+              "text": "GL M",
+              "offset": 65480,
+              "duration": 1500
+            },
+            {
+              "text": "也是 在",
+              "offset": 65960,
+              "duration": 1500
+            },
+            {
+              "text": "发 布",
+              "offset": 66500,
+              "duration": 1500
+            },
+            {
+              "text": "后 短",
+              "offset": 66780,
+              "duration": 1500
+            },
+            {
+              "text": "短 的",
+              "offset": 67200,
+              "duration": 1500
+            },
+            {
+              "text": "一 周",
+              "offset": 67420,
+              "duration": 1500
+            },
+            {
+              "text": "就 暴",
+              "offset": 67740,
+              "duration": 1500
+            },
+            {
+              "text": "涨 了",
+              "offset": 68220,
+              "duration": 1500
+            },
+            {
+              "text": "超 过",
+              "offset": 68560,
+              "duration": 1500
+            },
+            {
+              "text": "一 万",
+              "offset": 68900,
+              "duration": 1500
+            },
+            {
+              "text": "的 ST",
+              "offset": 69200,
+              "duration": 1500
+            },
+            {
+              "text": "AR",
+              "offset": 69500,
+              "duration": 1500
+            },
+            {
+              "text": "可以 看",
+              "offset": 69640,
+              "duration": 1500
+            },
+            {
+              "text": "出来",
+              "offset": 70040,
+              "duration": 1500
+            },
+            {
+              "text": "这个 方",
+              "offset": 70240,
+              "duration": 1500
+            },
+            {
+              "text": "向 上",
+              "offset": 70680,
+              "duration": 1500
+            },
+            {
+              "text": "的 热",
+              "offset": 70940,
+              "duration": 1500
+            },
+            {
+              "text": "度 但是",
+              "offset": 71240,
+              "duration": 1500
+            },
+            {
+              "text": "其实 它",
+              "offset": 72020,
+              "duration": 1500
+            },
+            {
+              "text": "背 后",
+              "offset": 72640,
+              "duration": 1500
+            },
+            {
+              "text": "的 A",
+              "offset": 73000,
+              "duration": 1500
+            },
+            {
+              "text": "uto",
+              "offset": 73260,
+              "duration": 1500
+            },
+            {
+              "text": "GL M",
+              "offset": 73400,
+              "duration": 1500
+            },
+            {
+              "text": "并 不是",
+              "offset": 73860,
+              "duration": 1500
+            },
+            {
+              "text": "一个 新",
+              "offset": 74320,
+              "duration": 1500
+            },
+            {
+              "text": "的 项",
+              "offset": 74640,
+              "duration": 1500
+            },
+            {
+              "text": "目 那",
+              "offset": 74940,
+              "duration": 1500
+            },
+            {
+              "text": "20",
+              "offset": 75580,
+              "duration": 1500
+            },
+            {
+              "text": "24 年",
+              "offset": 75780,
+              "duration": 1500
+            },
+            {
+              "text": "10 月",
+              "offset": 76160,
+              "duration": 1500
+            },
+            {
+              "text": "份 第一",
+              "offset": 76480,
+              "duration": 1500
+            },
+            {
+              "text": "次 就",
+              "offset": 76920,
+              "duration": 1500
+            },
+            {
+              "text": "发 布",
+              "offset": 77340,
+              "duration": 1500
+            },
+            {
+              "text": "过 自",
+              "offset": 77700,
+              "duration": 1500
+            },
+            {
+              "text": "动 操",
+              "offset": 77960,
+              "duration": 1500
+            },
+            {
+              "text": "作 手",
+              "offset": 78240,
+              "duration": 1500
+            },
+            {
+              "text": "机 的",
+              "offset": 78540,
+              "duration": 1500
+            },
+            {
+              "text": "A",
+              "offset": 78780,
+              "duration": 1500
+            },
+            {
+              "text": "gent",
+              "offset": 78940,
+              "duration": 1500
+            },
+            {
+              "text": "后 来",
+              "offset": 79500,
+              "duration": 1500
+            },
+            {
+              "text": "的 20",
+              "offset": 80100,
+              "duration": 1500
+            },
+            {
+              "text": "25 年",
+              "offset": 80420,
+              "duration": 1500
+            },
+            {
+              "text": "3 月",
+              "offset": 80820,
+              "duration": 1500
+            },
+            {
+              "text": "也是 推",
+              "offset": 81200,
+              "duration": 1500
+            },
+            {
+              "text": "出 过",
+              "offset": 81820,
+              "duration": 1500
+            },
+            {
+              "text": "一个 A",
+              "offset": 82180,
+              "duration": 1500
+            },
+            {
+              "text": "uto",
+              "offset": 82660,
+              "duration": 1500
+            },
+            {
+              "text": "GL M",
+              "offset": 82800,
+              "duration": 1500
+            },
+            {
+              "text": "的 沉",
+              "offset": 83320,
+              "duration": 1500
+            },
+            {
+              "text": "思 版",
+              "offset": 83700,
+              "duration": 1500
+            },
+            {
+              "text": "加入",
+              "offset": 84040,
+              "duration": 1500
+            },
+            {
+              "text": "到了 质",
+              "offset": 84700,
+              "duration": 1500
+            },
+            {
+              "text": "朴 轻",
+              "offset": 85200,
+              "duration": 1500
+            },
+            {
+              "text": "言 的",
+              "offset": 85400,
+              "duration": 1500
+            },
+            {
+              "text": "电 脑",
+              "offset": 85720,
+              "duration": 1500
+            },
+            {
+              "text": "客 户",
+              "offset": 86080,
+              "duration": 1500
+            },
+            {
+              "text": "端 里",
+              "offset": 86280,
+              "duration": 1500
+            },
+            {
+              "text": "当 时",
+              "offset": 86660,
+              "duration": 1500
+            },
+            {
+              "text": "我也",
+              "offset": 87040,
+              "duration": 1500
+            },
+            {
+              "text": "第一",
+              "offset": 87280,
+              "duration": 1500
+            },
+            {
+              "text": "时间 做",
+              "offset": 87480,
+              "duration": 1500
+            },
+            {
+              "text": "了 体",
+              "offset": 87920,
+              "duration": 1500
+            },
+            {
+              "text": "验 和",
+              "offset": 88180,
+              "duration": 1500
+            },
+            {
+              "text": "测 评",
+              "offset": 88460,
+              "duration": 1500
+            },
+            {
+              "text": "那 这",
+              "offset": 88860,
+              "duration": 1500
+            },
+            {
+              "text": "一次 开",
+              "offset": 89540,
+              "duration": 1500
+            },
+            {
+              "text": "源 的",
+              "offset": 89880,
+              "duration": 1500
+            },
+            {
+              "text": "手 机",
+              "offset": 90200,
+              "duration": 1500
+            },
+            {
+              "text": "A",
+              "offset": 90500,
+              "duration": 1500
+            },
+            {
+              "text": "gent",
+              "offset": 90680,
+              "duration": 1500
+            },
+            {
+              "text": "我 个",
+              "offset": 90820,
+              "duration": 1500
+            },
+            {
+              "text": "人 感",
+              "offset": 91320,
+              "duration": 1500
+            },
+            {
+              "text": "觉 还是",
+              "offset": 91540,
+              "duration": 1500
+            },
+            {
+              "text": "以 蹭",
+              "offset": 91940,
+              "duration": 1500
+            },
+            {
+              "text": "热 度",
+              "offset": 92280,
+              "duration": 1500
+            },
+            {
+              "text": "为 主",
+              "offset": 92560,
+              "duration": 1500
+            },
+            {
+              "text": "因为 接",
+              "offset": 92840,
+              "duration": 1500
+            },
+            {
+              "text": "着 豆",
+              "offset": 93380,
+              "duration": 1500
+            },
+            {
+              "text": "包 的",
+              "offset": 93680,
+              "duration": 1500
+            },
+            {
+              "text": "这个 热",
+              "offset": 93980,
+              "duration": 1500
+            },
+            {
+              "text": "度 但是",
+              "offset": 94300,
+              "duration": 1500
+            },
+            {
+              "text": "也 能",
+              "offset": 94980,
+              "duration": 1500
+            },
+            {
+              "text": "看 出来",
+              "offset": 95420,
+              "duration": 1500
+            },
+            {
+              "text": "质 朴",
+              "offset": 95800,
+              "duration": 1500
+            },
+            {
+              "text": "在 这个",
+              "offset": 96240,
+              "duration": 1500
+            },
+            {
+              "text": "方 向",
+              "offset": 96540,
+              "duration": 1500
+            },
+            {
+              "text": "上 还是",
+              "offset": 96900,
+              "duration": 1500
+            },
+            {
+              "text": "一直 有",
+              "offset": 97260,
+              "duration": 1500
+            },
+            {
+              "text": "所 积",
+              "offset": 97600,
+              "duration": 1500
+            },
+            {
+              "text": "累 的",
+              "offset": 97920,
+              "duration": 1500
+            },
+            {
+              "text": "希望",
+              "offset": 98240,
+              "duration": 1500
+            },
+            {
+              "text": "也可以",
+              "offset": 98660,
+              "duration": 1500
+            },
+            {
+              "text": "把 这个",
+              "offset": 99000,
+              "duration": 1500
+            },
+            {
+              "text": "项 目",
+              "offset": 99420,
+              "duration": 1500
+            },
+            {
+              "text": "越 做",
+              "offset": 99740,
+              "duration": 1500
+            },
+            {
+              "text": "越 好",
+              "offset": 100020,
+              "duration": 1500
+            },
+            {
+              "text": "Next",
+              "offset": 100460,
+              "duration": 1500
+            },
+            {
+              "text": "AI",
+              "offset": 101040,
+              "duration": 1500
+            },
+            {
+              "text": "Draw",
+              "offset": 101420,
+              "duration": 1500
+            },
+            {
+              "text": "IO 是",
+              "offset": 101600,
+              "duration": 1500
+            },
+            {
+              "text": "一个 基",
+              "offset": 102160,
+              "duration": 1500
+            },
+            {
+              "text": "于",
+              "offset": 102500,
+              "duration": 1500
+            },
+            {
+              "text": "Next",
+              "offset": 102620,
+              "duration": 1500
+            },
+            {
+              "text": "G NS",
+              "offset": 102900,
+              "duration": 1500
+            },
+            {
+              "text": "的 开",
+              "offset": 103340,
+              "duration": 1500
+            },
+            {
+              "text": "源 外",
+              "offset": 103740,
+              "duration": 1500
+            },
+            {
+              "text": "部 应",
+              "offset": 104100,
+              "duration": 1500
+            },
+            {
+              "text": "用 它",
+              "offset": 104300,
+              "duration": 1500
+            },
+            {
+              "text": "把 AI",
+              "offset": 104800,
+              "duration": 1500
+            },
+            {
+              "text": "与",
+              "offset": 105320,
+              "duration": 1500
+            },
+            {
+              "text": "draw",
+              "offset": 105620,
+              "duration": 1500
+            },
+            {
+              "text": "IO 的",
+              "offset": 105780,
+              "duration": 1500
+            },
+            {
+              "text": "图 表",
+              "offset": 106160,
+              "duration": 1500
+            },
+            {
+              "text": "编 辑",
+              "offset": 106420,
+              "duration": 1500
+            },
+            {
+              "text": "能 力",
+              "offset": 106640,
+              "duration": 1500
+            },
+            {
+              "text": "结 合",
+              "offset": 106960,
+              "duration": 1500
+            },
+            {
+              "text": "起 来",
+              "offset": 107340,
+              "duration": 1500
+            },
+            {
+              "text": "让",
+              "offset": 107720,
+              "duration": 1500
+            },
+            {
+              "text": "你可以",
+              "offset": 108240,
+              "duration": 1500
+            },
+            {
+              "text": "用 自",
+              "offset": 108460,
+              "duration": 1500
+            },
+            {
+              "text": "然 语",
+              "offset": 108960,
+              "duration": 1500
+            },
+            {
+              "text": "言 的",
+              "offset": 109200,
+              "duration": 1500
+            },
+            {
+              "text": "方 式",
+              "offset": 109440,
+              "duration": 1500
+            },
+            {
+              "text": "来 去",
+              "offset": 109800,
+              "duration": 1500
+            },
+            {
+              "text": "创 建",
+              "offset": 110060,
+              "duration": 1500
+            },
+            {
+              "text": "修 改",
+              "offset": 110480,
+              "duration": 1500
+            },
+            {
+              "text": "和 增",
+              "offset": 110880,
+              "duration": 1500
+            },
+            {
+              "text": "强 流",
+              "offset": 111300,
+              "duration": 1500
+            },
+            {
+              "text": "程 图",
+              "offset": 111620,
+              "duration": 1500
+            },
+            {
+              "text": "架 构",
+              "offset": 112000,
+              "duration": 1500
+            },
+            {
+              "text": "图 和",
+              "offset": 112280,
+              "duration": 1500
+            },
+            {
+              "text": "一些 技",
+              "offset": 112640,
+              "duration": 1500
+            },
+            {
+              "text": "术 的",
+              "offset": 113000,
+              "duration": 1500
+            },
+            {
+              "text": "图 表",
+              "offset": 113200,
+              "duration": 1500
+            },
+            {
+              "text": "基本 上",
+              "offset": 113540,
+              "duration": 1500
+            },
+            {
+              "text": "来 说",
+              "offset": 114220,
+              "duration": 1500
+            },
+            {
+              "text": "就是 从",
+              "offset": 114480,
+              "duration": 1500
+            },
+            {
+              "text": "原 来",
+              "offset": 115000,
+              "duration": 1500
+            },
+            {
+              "text": "的 拖",
+              "offset": 115480,
+              "duration": 1500
+            },
+            {
+              "text": "拉 拽",
+              "offset": 115800,
+              "duration": 1500
+            },
+            {
+              "text": "的 方",
+              "offset": 116040,
+              "duration": 1500
+            },
+            {
+              "text": "式 现在",
+              "offset": 116320,
+              "duration": 1500
+            },
+            {
+              "text": "升 级",
+              "offset": 116860,
+              "duration": 1500
+            },
+            {
+              "text": "到了 有",
+              "offset": 117300,
+              "duration": 1500
+            },
+            {
+              "text": "事 您",
+              "offset": 117740,
+              "duration": 1500
+            },
+            {
+              "text": "说 话",
+              "offset": 118000,
+              "duration": 1500
+            },
+            {
+              "text": "AI 来",
+              "offset": 118340,
+              "duration": 1500
+            },
+            {
+              "text": "干 活",
+              "offset": 118740,
+              "duration": 1500
+            },
+            {
+              "text": "项 目",
+              "offset": 119080,
+              "duration": 1500
+            },
+            {
+              "text": "有 一个",
+              "offset": 119760,
+              "duration": 1500
+            },
+            {
+              "text": "在 线",
+              "offset": 120000,
+              "duration": 1500
+            },
+            {
+              "text": "的",
+              "offset": 120280,
+              "duration": 1500
+            },
+            {
+              "text": "dem",
+              "offset": 120380,
+              "duration": 1500
+            },
+            {
+              "text": "o",
+              "offset": 120520,
+              "duration": 1500
+            },
+            {
+              "text": "你可以",
+              "offset": 120680,
+              "duration": 1500
+            },
+            {
+              "text": "直接 去",
+              "offset": 120880,
+              "duration": 1500
+            },
+            {
+              "text": "试 一下",
+              "offset": 121340,
+              "duration": 1500
+            },
+            {
+              "text": "效 果",
+              "offset": 121700,
+              "duration": 1500
+            },
+            {
+              "text": "你可以",
+              "offset": 122120,
+              "duration": 1500
+            },
+            {
+              "text": "直接 把",
+              "offset": 122740,
+              "duration": 1500
+            },
+            {
+              "text": "你想 要",
+              "offset": 123300,
+              "duration": 1500
+            },
+            {
+              "text": "设 计",
+              "offset": 123800,
+              "duration": 1500
+            },
+            {
+              "text": "的 架",
+              "offset": 124140,
+              "duration": 1500
+            },
+            {
+              "text": "构 图",
+              "offset": 124380,
+              "duration": 1500
+            },
+            {
+              "text": "说 出来",
+              "offset": 124600,
+              "duration": 1500
+            },
+            {
+              "text": "AI 会",
+              "offset": 125180,
+              "duration": 1500
+            },
+            {
+              "text": "自 动",
+              "offset": 125800,
+              "duration": 1500
+            },
+            {
+              "text": "的 生",
+              "offset": 126120,
+              "duration": 1500
+            },
+            {
+              "text": "成",
+              "offset": 126400,
+              "duration": 1500
+            },
+            {
+              "text": "也可以",
+              "offset": 127320,
+              "duration": 1500
+            },
+            {
+              "text": "要 求",
+              "offset": 127680,
+              "duration": 1500
+            },
+            {
+              "text": "做 一些",
+              "offset": 128240,
+              "duration": 1500
+            },
+            {
+              "text": "动 态",
+              "offset": 128680,
+              "duration": 1500
+            },
+            {
+              "text": "的 连",
+              "offset": 129160,
+              "duration": 1500
+            },
+            {
+              "text": "线 的",
+              "offset": 129460,
+              "duration": 1500
+            },
+            {
+              "text": "版 本",
+              "offset": 129740,
+              "duration": 1500
+            },
+            {
+              "text": "比如 就",
+              "offset": 130140,
+              "duration": 1500
+            },
+            {
+              "text": "像 项",
+              "offset": 130780,
+              "duration": 1500
+            },
+            {
+              "text": "目 给",
+              "offset": 131080,
+              "duration": 1500
+            },
+            {
+              "text": "出 的",
+              "offset": 131320,
+              "duration": 1500
+            },
+            {
+              "text": "例 子",
+              "offset": 131540,
+              "duration": 1500
+            },
+            {
+              "text": "画 一个",
+              "offset": 132020,
+              "duration": 1500
+            },
+            {
+              "text": "带 有",
+              "offset": 132480,
+              "duration": 1500
+            },
+            {
+              "text": "动 态",
+              "offset": 132740,
+              "duration": 1500
+            },
+            {
+              "text": "连 接",
+              "offset": 133040,
+              "duration": 1500
+            },
+            {
+              "text": "线 的",
+              "offset": 133300,
+              "duration": 1500
+            },
+            {
+              "text": "Trans",
+              "offset": 133660,
+              "duration": 1500
+            },
+            {
+              "text": "form",
+              "offset": 133840,
+              "duration": 1500
+            },
+            {
+              "text": "er 的",
+              "offset": 134080,
+              "duration": 1500
+            },
+            {
+              "text": "架 构",
+              "offset": 134380,
+              "duration": 1500
+            },
+            {
+              "text": "图 现在",
+              "offset": 134620,
+              "duration": 1500
+            },
+            {
+              "text": "这 种",
+              "offset": 135660,
+              "duration": 1500
+            },
+            {
+              "text": "动 态",
+              "offset": 136020,
+              "duration": 1500
+            },
+            {
+              "text": "连 接",
+              "offset": 136380,
+              "duration": 1500
+            },
+            {
+              "text": "线 的",
+              "offset": 136620,
+              "duration": 1500
+            },
+            {
+              "text": "架 构",
+              "offset": 136880,
+              "duration": 1500
+            },
+            {
+              "text": "图 其实",
+              "offset": 137060,
+              "duration": 1500
+            },
+            {
+              "text": "还是 挺",
+              "offset": 137480,
+              "duration": 1500
+            },
+            {
+              "text": "火 的",
+              "offset": 137900,
+              "duration": 1500
+            },
+            {
+              "text": "很多 人",
+              "offset": 138280,
+              "duration": 1500
+            },
+            {
+              "text": "都 愿",
+              "offset": 138660,
+              "duration": 1500
+            },
+            {
+              "text": "意 看",
+              "offset": 138880,
+              "duration": 1500
+            },
+            {
+              "text": "我也 试",
+              "offset": 139520,
+              "duration": 1500
+            },
+            {
+              "text": "了 一下",
+              "offset": 140160,
+              "duration": 1500
+            },
+            {
+              "text": "画 一个",
+              "offset": 140500,
+              "duration": 1500
+            },
+            {
+              "text": "ht t",
+              "offset": 141080,
+              "duration": 1500
+            },
+            {
+              "text": "ps 协",
+              "offset": 141540,
+              "duration": 1500
+            },
+            {
+              "text": "议 的",
+              "offset": 142260,
+              "duration": 1500
+            },
+            {
+              "text": "握 手",
+              "offset": 142500,
+              "duration": 1500
+            },
+            {
+              "text": "协 议",
+              "offset": 142800,
+              "duration": 1500
+            },
+            {
+              "text": "的 流",
+              "offset": 143080,
+              "duration": 1500
+            },
+            {
+              "text": "程 图",
+              "offset": 143280,
+              "duration": 1500
+            },
+            {
+              "text": "生 成",
+              "offset": 143700,
+              "duration": 1500
+            },
+            {
+              "text": "的 效",
+              "offset": 144420,
+              "duration": 1500
+            },
+            {
+              "text": "果 还是",
+              "offset": 144620,
+              "duration": 1500
+            },
+            {
+              "text": "很 不",
+              "offset": 144880,
+              "duration": 1500
+            },
+            {
+              "text": "错 的",
+              "offset": 145160,
+              "duration": 1500
+            },
+            {
+              "text": "另外 你",
+              "offset": 145460,
+              "duration": 1500
+            },
+            {
+              "text": "也可以",
+              "offset": 146180,
+              "duration": 1500
+            },
+            {
+              "text": "去 上",
+              "offset": 146440,
+              "duration": 1500
+            },
+            {
+              "text": "传 文",
+              "offset": 146820,
+              "duration": 1500
+            },
+            {
+              "text": "档 或者",
+              "offset": 147160,
+              "duration": 1500
+            },
+            {
+              "text": "图 片",
+              "offset": 147480,
+              "duration": 1500
+            },
+            {
+              "text": "来 去",
+              "offset": 147820,
+              "duration": 1500
+            },
+            {
+              "text": "生 成",
+              "offset": 148120,
+              "duration": 1500
+            },
+            {
+              "text": "如果",
+              "offset": 148520,
+              "duration": 1500
+            },
+            {
+              "text": "你想 要",
+              "offset": 149160,
+              "duration": 1500
+            },
+            {
+              "text": "在 本",
+              "offset": 149520,
+              "duration": 1500
+            },
+            {
+              "text": "地 运",
+              "offset": 149760,
+              "duration": 1500
+            },
+            {
+              "text": "行 的话",
+              "offset": 150020,
+              "duration": 1500
+            },
+            {
+              "text": "可以 用",
+              "offset": 150400,
+              "duration": 1500
+            },
+            {
+              "text": "D",
+              "offset": 150840,
+              "duration": 1500
+            },
+            {
+              "text": "ock",
+              "offset": 150980,
+              "duration": 1500
+            },
+            {
+              "text": "er",
+              "offset": 151080,
+              "duration": 1500
+            },
+            {
+              "text": "或者 通",
+              "offset": 151200,
+              "duration": 1500
+            },
+            {
+              "text": "过 圆",
+              "offset": 151660,
+              "duration": 1500
+            },
+            {
+              "text": "码 的",
+              "offset": 151920,
+              "duration": 1500
+            },
+            {
+              "text": "方 式",
+              "offset": 152180,
+              "duration": 1500
+            },
+            {
+              "text": "来 去",
+              "offset": 152460,
+              "duration": 1500
+            },
+            {
+              "text": "启 动",
+              "offset": 152820,
+              "duration": 1500
+            },
+            {
+              "text": "其实 也",
+              "offset": 153240,
+              "duration": 1500
+            },
+            {
+              "text": "不是 很",
+              "offset": 153580,
+              "duration": 1500
+            },
+            {
+              "text": "复 杂",
+              "offset": 153840,
+              "duration": 1500
+            },
+            {
+              "text": "本 地",
+              "offset": 154220,
+              "duration": 1500
+            },
+            {
+              "text": "运 行",
+              "offset": 154920,
+              "duration": 1500
+            },
+            {
+              "text": "会 更",
+              "offset": 155240,
+              "duration": 1500
+            },
+            {
+              "text": "适 合",
+              "offset": 155740,
+              "duration": 1500
+            },
+            {
+              "text": "团 队",
+              "offset": 156100,
+              "duration": 1500
+            },
+            {
+              "text": "和 一些",
+              "offset": 156500,
+              "duration": 1500
+            },
+            {
+              "text": "隐 私",
+              "offset": 156880,
+              "duration": 1500
+            },
+            {
+              "text": "的 场",
+              "offset": 157160,
+              "duration": 1500
+            },
+            {
+              "text": "景 说",
+              "offset": 157420,
+              "duration": 1500
+            },
+            {
+              "text": "白 了",
+              "offset": 158160,
+              "duration": 1500
+            },
+            {
+              "text": "Next",
+              "offset": 158460,
+              "duration": 1500
+            },
+            {
+              "text": "AI",
+              "offset": 158820,
+              "duration": 1500
+            },
+            {
+              "text": "Joe",
+              "offset": 159200,
+              "duration": 1500
+            },
+            {
+              "text": "IO",
+              "offset": 159360,
+              "duration": 1500
+            },
+            {
+              "text": "就是 给",
+              "offset": 159720,
+              "duration": 1500
+            },
+            {
+              "text": "传 统",
+              "offset": 160300,
+              "duration": 1500
+            },
+            {
+              "text": "的 流",
+              "offset": 160800,
+              "duration": 1500
+            },
+            {
+              "text": "程 图",
+              "offset": 161060,
+              "duration": 1500
+            },
+            {
+              "text": "增 加",
+              "offset": 161360,
+              "duration": 1500
+            },
+            {
+              "text": "了 一个",
+              "offset": 161840,
+              "duration": 1500
+            },
+            {
+              "text": "AI 的",
+              "offset": 162140,
+              "duration": 1500
+            },
+            {
+              "text": "伴 侣",
+              "offset": 162660,
+              "duration": 1500
+            },
+            {
+              "text": "当然 它",
+              "offset": 163060,
+              "duration": 1500
+            },
+            {
+              "text": "也 并",
+              "offset": 163680,
+              "duration": 1500
+            },
+            {
+              "text": "不是 完",
+              "offset": 163960,
+              "duration": 1500
+            },
+            {
+              "text": "美 的",
+              "offset": 164340,
+              "duration": 1500
+            },
+            {
+              "text": "复 杂",
+              "offset": 164700,
+              "duration": 1500
+            },
+            {
+              "text": "的 细",
+              "offset": 165020,
+              "duration": 1500
+            },
+            {
+              "text": "节 有",
+              "offset": 165240,
+              "duration": 1500
+            },
+            {
+              "text": "的时候",
+              "offset": 165580,
+              "duration": 1500
+            },
+            {
+              "text": "还是",
+              "offset": 165820,
+              "duration": 1500
+            },
+            {
+              "text": "需要",
+              "offset": 166060,
+              "duration": 1500
+            },
+            {
+              "text": "自己 手",
+              "offset": 166360,
+              "duration": 1500
+            },
+            {
+              "text": "动 去",
+              "offset": 166860,
+              "duration": 1500
+            },
+            {
+              "text": "调 整",
+              "offset": 167180,
+              "duration": 1500
+            },
+            {
+              "text": "的 但是",
+              "offset": 167600,
+              "duration": 1500
+            },
+            {
+              "text": "对 于",
+              "offset": 168240,
+              "duration": 1500
+            },
+            {
+              "text": "日 常",
+              "offset": 168480,
+              "duration": 1500
+            },
+            {
+              "text": "的 流",
+              "offset": 168860,
+              "duration": 1500
+            },
+            {
+              "text": "程 图",
+              "offset": 169160,
+              "duration": 1500
+            },
+            {
+              "text": "架 构",
+              "offset": 169460,
+              "duration": 1500
+            },
+            {
+              "text": "图 还有",
+              "offset": 169760,
+              "duration": 1500
+            },
+            {
+              "text": "拓 扑",
+              "offset": 170100,
+              "duration": 1500
+            },
+            {
+              "text": "图 的",
+              "offset": 170360,
+              "duration": 1500
+            },
+            {
+              "text": "场 景",
+              "offset": 170660,
+              "duration": 1500
+            },
+            {
+              "text": "来 说",
+              "offset": 171000,
+              "duration": 1500
+            },
+            {
+              "text": "确 实",
+              "offset": 171320,
+              "duration": 1500
+            },
+            {
+              "text": "是 一个",
+              "offset": 171740,
+              "duration": 1500
+            },
+            {
+              "text": "非常 能",
+              "offset": 172020,
+              "duration": 1500
+            },
+            {
+              "text": "够 提",
+              "offset": 172420,
+              "duration": 1500
+            },
+            {
+              "text": "升 效",
+              "offset": 172640,
+              "duration": 1500
+            },
+            {
+              "text": "率 的",
+              "offset": 172960,
+              "duration": 1500
+            },
+            {
+              "text": "工 具",
+              "offset": 173200,
+              "duration": 1500
+            },
+            {
+              "text": "Ag",
+              "offset": 174020,
+              "duration": 1500
+            },
+            {
+              "text": "ents.",
+              "offset": 174340,
+              "duration": 1500
+            },
+            {
+              "text": "m d",
+              "offset": 174720,
+              "duration": 1500
+            },
+            {
+              "text": "不是",
+              "offset": 175040,
+              "duration": 1500
+            },
+            {
+              "text": "一个 传",
+              "offset": 175360,
+              "duration": 1500
+            },
+            {
+              "text": "统 意",
+              "offset": 175700,
+              "duration": 1500
+            },
+            {
+              "text": "义 上",
+              "offset": 176000,
+              "duration": 1500
+            },
+            {
+              "text": "的 库",
+              "offset": 176180,
+              "duration": 1500
+            },
+            {
+              "text": "或者 框",
+              "offset": 176440,
+              "duration": 1500
+            },
+            {
+              "text": "架 它",
+              "offset": 176880,
+              "duration": 1500
+            },
+            {
+              "text": "是 一",
+              "offset": 177320,
+              "duration": 1500
+            },
+            {
+              "text": "种 标",
+              "offset": 177600,
+              "duration": 1500
+            },
+            {
+              "text": "准 化",
+              "offset": 177940,
+              "duration": 1500
+            },
+            {
+              "text": "的",
+              "offset": 178300,
+              "duration": 1500
+            },
+            {
+              "text": "Mark",
+              "offset": 178440,
+              "duration": 1500
+            },
+            {
+              "text": "down",
+              "offset": 178600,
+              "duration": 1500
+            },
+            {
+              "text": "格 式",
+              "offset": 178760,
+              "duration": 1500
+            },
+            {
+              "text": "的 文",
+              "offset": 179080,
+              "duration": 1500
+            },
+            {
+              "text": "件 专",
+              "offset": 179380,
+              "duration": 1500
+            },
+            {
+              "text": "门 用",
+              "offset": 180160,
+              "duration": 1500
+            },
+            {
+              "text": "来 为",
+              "offset": 180540,
+              "duration": 1500
+            },
+            {
+              "text": "AI 编",
+              "offset": 180960,
+              "duration": 1500
+            },
+            {
+              "text": "程 的",
+              "offset": 181480,
+              "duration": 1500
+            },
+            {
+              "text": "代 理",
+              "offset": 181720,
+              "duration": 1500
+            },
+            {
+              "text": "去 提",
+              "offset": 182020,
+              "duration": 1500
+            },
+            {
+              "text": "供 明",
+              "offset": 182500,
+              "duration": 1500
+            },
+            {
+              "text": "确 的",
+              "offset": 182900,
+              "duration": 1500
+            },
+            {
+              "text": "机 器",
+              "offset": 183240,
+              "duration": 1500
+            },
+            {
+              "text": "可 读",
+              "offset": 183480,
+              "duration": 1500
+            },
+            {
+              "text": "的 项",
+              "offset": 183820,
+              "duration": 1500
+            },
+            {
+              "text": "目 上",
+              "offset": 184200,
+              "duration": 1500
+            },
+            {
+              "text": "下 文",
+              "offset": 184460,
+              "duration": 1500
+            },
+            {
+              "text": "的 这",
+              "offset": 184840,
+              "duration": 1500
+            },
+            {
+              "text": "种 工作",
+              "offset": 185080,
+              "duration": 1500
+            },
+            {
+              "text": "的 指",
+              "offset": 185440,
+              "duration": 1500
+            },
+            {
+              "text": "南 如果",
+              "offset": 185760,
+              "duration": 1500
+            },
+            {
+              "text": "用 一",
+              "offset": 186540,
+              "duration": 1500
+            },
+            {
+              "text": "句 话",
+              "offset": 186860,
+              "duration": 1500
+            },
+            {
+              "text": "简 单",
+              "offset": 187140,
+              "duration": 1500
+            },
+            {
+              "text": "的 来",
+              "offset": 187460,
+              "duration": 1500
+            },
+            {
+              "text": "总 结",
+              "offset": 187660,
+              "duration": 1500
+            },
+            {
+              "text": "一下 它",
+              "offset": 187960,
+              "duration": 1500
+            },
+            {
+              "text": "就是",
+              "offset": 188440,
+              "duration": 1500
+            },
+            {
+              "text": "一个 写",
+              "offset": 188660,
+              "duration": 1500
+            },
+            {
+              "text": "给 AI",
+              "offset": 189100,
+              "duration": 1500
+            },
+            {
+              "text": "的",
+              "offset": 189580,
+              "duration": 1500
+            },
+            {
+              "text": "Red",
+              "offset": 189740,
+              "duration": 1500
+            },
+            {
+              "text": "mi 让",
+              "offset": 189920,
+              "duration": 1500
+            },
+            {
+              "text": "AI 的",
+              "offset": 190680,
+              "duration": 1500
+            },
+            {
+              "text": "工 具",
+              "offset": 191020,
+              "duration": 1500
+            },
+            {
+              "text": "能 够",
+              "offset": 191300,
+              "duration": 1500
+            },
+            {
+              "text": "知道",
+              "offset": 191660,
+              "duration": 1500
+            },
+            {
+              "text": "如何 去",
+              "offset": 191860,
+              "duration": 1500
+            },
+            {
+              "text": "构 建",
+              "offset": 192340,
+              "duration": 1500
+            },
+            {
+              "text": "测 试",
+              "offset": 192660,
+              "duration": 1500
+            },
+            {
+              "text": "和 编",
+              "offset": 193080,
+              "duration": 1500
+            },
+            {
+              "text": "码 的",
+              "offset": 193500,
+              "duration": 1500
+            },
+            {
+              "text": "风 格",
+              "offset": 193740,
+              "duration": 1500
+            },
+            {
+              "text": "还有",
+              "offset": 194040,
+              "duration": 1500
+            },
+            {
+              "text": "安全 的",
+              "offset": 194220,
+              "duration": 1500
+            },
+            {
+              "text": "要 求",
+              "offset": 194620,
+              "duration": 1500
+            },
+            {
+              "text": "等 内",
+              "offset": 194920,
+              "duration": 1500
+            },
+            {
+              "text": "容",
+              "offset": 195340,
+              "duration": 1500
+            },
+            {
+              "text": "为什么",
+              "offset": 196000,
+              "duration": 1500
+            },
+            {
+              "text": "需要",
+              "offset": 196320,
+              "duration": 1500
+            },
+            {
+              "text": "这个 东",
+              "offset": 196600,
+              "duration": 1500
+            },
+            {
+              "text": "西 呢",
+              "offset": 197040,
+              "duration": 1500
+            },
+            {
+              "text": "当 我们",
+              "offset": 197340,
+              "duration": 1500
+            },
+            {
+              "text": "把 代",
+              "offset": 197680,
+              "duration": 1500
+            },
+            {
+              "text": "码 推",
+              "offset": 198020,
+              "duration": 1500
+            },
+            {
+              "text": "到 像",
+              "offset": 198500,
+              "duration": 1500
+            },
+            {
+              "text": "G",
+              "offset": 198820,
+              "duration": 1500
+            },
+            {
+              "text": "ith",
+              "offset": 198980,
+              "duration": 1500
+            },
+            {
+              "text": "ub 之",
+              "offset": 199060,
+              "duration": 1500
+            },
+            {
+              "text": "类 的",
+              "offset": 199360,
+              "duration": 1500
+            },
+            {
+              "text": "仓 库",
+              "offset": 199580,
+              "duration": 1500
+            },
+            {
+              "text": "上 以",
+              "offset": 199920,
+              "duration": 1500
+            },
+            {
+              "text": "后 其",
+              "offset": 200220,
+              "duration": 1500
+            },
+            {
+              "text": "他 人",
+              "offset": 201080,
+              "duration": 1500
+            },
+            {
+              "text": "可能 会",
+              "offset": 201400,
+              "duration": 1500
+            },
+            {
+              "text": "用 各",
+              "offset": 201940,
+              "duration": 1500
+            },
+            {
+              "text": "种 的",
+              "offset": 202240,
+              "duration": 1500
+            },
+            {
+              "text": "AI 变",
+              "offset": 202520,
+              "duration": 1500
+            },
+            {
+              "text": "成 工",
+              "offset": 202880,
+              "duration": 1500
+            },
+            {
+              "text": "具 比如",
+              "offset": 203100,
+              "duration": 1500
+            },
+            {
+              "text": "像 C",
+              "offset": 203520,
+              "duration": 1500
+            },
+            {
+              "text": "omp",
+              "offset": 204080,
+              "duration": 1500
+            },
+            {
+              "text": "ilot,",
+              "offset": 204180,
+              "duration": 1500
+            },
+            {
+              "text": "C",
+              "offset": 204660,
+              "duration": 1500
+            },
+            {
+              "text": "urs",
+              "offset": 204740,
+              "duration": 1500
+            },
+            {
+              "text": "or",
+              "offset": 204900,
+              "duration": 1500
+            },
+            {
+              "text": "或者 T",
+              "offset": 205020,
+              "duration": 1500
+            },
+            {
+              "text": "ree",
+              "offset": 205500,
+              "duration": 1500
+            },
+            {
+              "text": "来 去",
+              "offset": 205660,
+              "duration": 1500
+            },
+            {
+              "text": "自 动",
+              "offset": 206200,
+              "duration": 1500
+            },
+            {
+              "text": "的 去",
+              "offset": 206720,
+              "duration": 1500
+            },
+            {
+              "text": "完成",
+              "offset": 207020,
+              "duration": 1500
+            },
+            {
+              "text": "一些 需",
+              "offset": 207320,
+              "duration": 1500
+            },
+            {
+              "text": "求 如果",
+              "offset": 207800,
+              "duration": 1500
+            },
+            {
+              "text": "没有 标",
+              "offset": 208700,
+              "duration": 1500
+            },
+            {
+              "text": "准 化",
+              "offset": 209100,
+              "duration": 1500
+            },
+            {
+              "text": "的 文",
+              "offset": 209260,
+              "duration": 1500
+            },
+            {
+              "text": "档 他们",
+              "offset": 209520,
+              "duration": 1500
+            },
+            {
+              "text": "可能 就",
+              "offset": 210100,
+              "duration": 1500
+            },
+            {
+              "text": "会 像",
+              "offset": 210640,
+              "duration": 1500
+            },
+            {
+              "text": "刚 上",
+              "offset": 210960,
+              "duration": 1500
+            },
+            {
+              "text": "班 的",
+              "offset": 211320,
+              "duration": 1500
+            },
+            {
+              "text": "实 习",
+              "offset": 211580,
+              "duration": 1500
+            },
+            {
+              "text": "生 一",
+              "offset": 211800,
+              "duration": 1500
+            },
+            {
+              "text": "样 到",
+              "offset": 212080,
+              "duration": 1500
+            },
+            {
+              "text": "处 去",
+              "offset": 212340,
+              "duration": 1500
+            },
+            {
+              "text": "乱 世",
+              "offset": 212620,
+              "duration": 1500
+            },
+            {
+              "text": "放 了",
+              "offset": 213520,
+              "duration": 1500
+            },
+            {
+              "text": "ag",
+              "offset": 213980,
+              "duration": 1500
+            },
+            {
+              "text": "ents.",
+              "offset": 214180,
+              "duration": 1500
+            },
+            {
+              "text": "m d",
+              "offset": 214580,
+              "duration": 1500
+            },
+            {
+              "text": "以 后",
+              "offset": 214900,
+              "duration": 1500
+            },
+            {
+              "text": "他们 就",
+              "offset": 215200,
+              "duration": 1500
+            },
+            {
+              "text": "能 像",
+              "offset": 215720,
+              "duration": 1500
+            },
+            {
+              "text": "拿 到了",
+              "offset": 216060,
+              "duration": 1500
+            },
+            {
+              "text": "一 份",
+              "offset": 216480,
+              "duration": 1500
+            },
+            {
+              "text": "完 整",
+              "offset": 216700,
+              "duration": 1500
+            },
+            {
+              "text": "的 工",
+              "offset": 217140,
+              "duration": 1500
+            },
+            {
+              "text": "程 说",
+              "offset": 217380,
+              "duration": 1500
+            },
+            {
+              "text": "明 书",
+              "offset": 217620,
+              "duration": 1500
+            },
+            {
+              "text": "它 就",
+              "offset": 218020,
+              "duration": 1500
+            },
+            {
+              "text": "会 给",
+              "offset": 218720,
+              "duration": 1500
+            },
+            {
+              "text": "AI 提",
+              "offset": 219060,
+              "duration": 1500
+            },
+            {
+              "text": "供 统",
+              "offset": 219440,
+              "duration": 1500
+            },
+            {
+              "text": "一 的",
+              "offset": 219760,
+              "duration": 1500
+            },
+            {
+              "text": "规 则",
+              "offset": 220000,
+              "duration": 1500
+            },
+            {
+              "text": "增 强",
+              "offset": 220420,
+              "duration": 1500
+            },
+            {
+              "text": "的 自",
+              "offset": 220840,
+              "duration": 1500
+            },
+            {
+              "text": "动 化",
+              "offset": 221160,
+              "duration": 1500
+            },
+            {
+              "text": "还有 补",
+              "offset": 221420,
+              "duration": 1500
+            },
+            {
+              "text": "充 的",
+              "offset": 221860,
+              "duration": 1500
+            },
+            {
+              "text": "Red",
+              "offset": 222200,
+              "duration": 1500
+            },
+            {
+              "text": "mi",
+              "offset": 222320,
+              "duration": 1500
+            },
+            {
+              "text": "看到",
+              "offset": 223140,
+              "duration": 1500
+            },
+            {
+              "text": "这个 你",
+              "offset": 223500,
+              "duration": 1500
+            },
+            {
+              "text": "可能 直",
+              "offset": 224120,
+              "duration": 1500
+            },
+            {
+              "text": "观 的",
+              "offset": 224500,
+              "duration": 1500
+            },
+            {
+              "text": "就 会",
+              "offset": 224760,
+              "duration": 1500
+            },
+            {
+              "text": "想 到了",
+              "offset": 224960,
+              "duration": 1500
+            },
+            {
+              "text": "Cloud.",
+              "offset": 225400,
+              "duration": 1500
+            },
+            {
+              "text": "m d",
+              "offset": 225880,
+              "duration": 1500
+            },
+            {
+              "text": "我的 理",
+              "offset": 226280,
+              "duration": 1500
+            },
+            {
+              "text": "解 它",
+              "offset": 227100,
+              "duration": 1500
+            },
+            {
+              "text": "其实",
+              "offset": 227500,
+              "duration": 1500
+            },
+            {
+              "text": "就是 比",
+              "offset": 227760,
+              "duration": 1500
+            },
+            {
+              "text": "Cloud.",
+              "offset": 228160,
+              "duration": 1500
+            },
+            {
+              "text": "m d",
+              "offset": 228620,
+              "duration": 1500
+            },
+            {
+              "text": "更 上",
+              "offset": 228820,
+              "duration": 1500
+            },
+            {
+              "text": "了 一个",
+              "offset": 229260,
+              "duration": 1500
+            },
+            {
+              "text": "层 次",
+              "offset": 229540,
+              "duration": 1500
+            },
+            {
+              "text": "扩 大",
+              "offset": 229960,
+              "duration": 1500
+            },
+            {
+              "text": "了 使",
+              "offset": 230380,
+              "duration": 1500
+            },
+            {
+              "text": "用 的",
+              "offset": 230740,
+              "duration": 1500
+            },
+            {
+              "text": "覆 盖",
+              "offset": 231000,
+              "duration": 1500
+            },
+            {
+              "text": "面 积",
+              "offset": 231280,
+              "duration": 1500
+            },
+            {
+              "text": "包 含",
+              "offset": 231700,
+              "duration": 1500
+            },
+            {
+              "text": "了 更",
+              "offset": 232480,
+              "duration": 1500
+            },
+            {
+              "text": "多 的",
+              "offset": 232780,
+              "duration": 1500
+            },
+            {
+              "text": "内 容",
+              "offset": 233080,
+              "duration": 1500
+            },
+            {
+              "text": "方 向",
+              "offset": 233320,
+              "duration": 1500
+            },
+            {
+              "text": "本 项",
+              "offset": 233800,
+              "duration": 1500
+            },
+            {
+              "text": "目 是",
+              "offset": 234300,
+              "duration": 1500
+            },
+            {
+              "text": "30 C",
+              "offset": 234640,
+              "duration": 1500
+            },
+            {
+              "text": "Signal",
+              "offset": 235040,
+              "duration": 1500
+            },
+            {
+              "text": "出 品",
+              "offset": 235300,
+              "duration": 1500
+            },
+            {
+              "text": "的 看",
+              "offset": 235780,
+              "duration": 1500
+            },
+            {
+              "text": "板 最",
+              "offset": 236200,
+              "duration": 1500
+            },
+            {
+              "text": "终 工",
+              "offset": 236560,
+              "duration": 1500
+            },
+            {
+              "text": "具 非",
+              "offset": 236780,
+              "duration": 1500
+            },
+            {
+              "text": "Z.",
+              "offset": 237180,
+              "duration": 1500
+            },
+            {
+              "text": "do 的",
+              "offset": 237500,
+              "duration": 1500
+            },
+            {
+              "text": "开 源",
+              "offset": 237840,
+              "duration": 1500
+            },
+            {
+              "text": "版 本",
+              "offset": 238120,
+              "duration": 1500
+            },
+            {
+              "text": "可以 用",
+              "offset": 238560,
+              "duration": 1500
+            },
+            {
+              "text": "来 管",
+              "offset": 239320,
+              "duration": 1500
+            },
+            {
+              "text": "理 艺",
+              "offset": 239800,
+              "duration": 1500
+            },
+            {
+              "text": "术 和",
+              "offset": 240160,
+              "duration": 1500
+            },
+            {
+              "text": "想 法",
+              "offset": 240500,
+              "duration": 1500
+            },
+            {
+              "text": "它的 竞",
+              "offset": 241480,
+              "duration": 1500
+            },
+            {
+              "text": "品 就是",
+              "offset": 242060,
+              "duration": 1500
+            },
+            {
+              "text": "大 名",
+              "offset": 242640,
+              "duration": 1500
+            },
+            {
+              "text": "鼎 鼎",
+              "offset": 243040,
+              "duration": 1500
+            },
+            {
+              "text": "的 像",
+              "offset": 243340,
+              "duration": 1500
+            },
+            {
+              "text": "J",
+              "offset": 243640,
+              "duration": 1500
+            },
+            {
+              "text": "ira",
+              "offset": 243860,
+              "duration": 1500
+            },
+            {
+              "text": "或者 T",
+              "offset": 244040,
+              "duration": 1500
+            },
+            {
+              "text": "ree",
+              "offset": 244560,
+              "duration": 1500
+            },
+            {
+              "text": "Lo",
+              "offset": 244640,
+              "duration": 1500
+            },
+            {
+              "text": "这个 项",
+              "offset": 244800,
+              "duration": 1500
+            },
+            {
+              "text": "目 的",
+              "offset": 245680,
+              "duration": 1500
+            },
+            {
+              "text": "技 术",
+              "offset": 245920,
+              "duration": 1500
+            },
+            {
+              "text": "战 比",
+              "offset": 246140,
+              "duration": 1500
+            },
+            {
+              "text": "较 有",
+              "offset": 246580,
+              "duration": 1500
+            },
+            {
+              "text": "意思 是",
+              "offset": 246760,
+              "duration": 1500
+            },
+            {
+              "text": "R ub",
+              "offset": 247280,
+              "duration": 1500
+            },
+            {
+              "text": "y on",
+              "offset": 247560,
+              "duration": 1500
+            },
+            {
+              "text": "Rails",
+              "offset": 247780,
+              "duration": 1500
+            },
+            {
+              "text": "现在 来",
+              "offset": 248440,
+              "duration": 1500
+            },
+            {
+              "text": "说 这个",
+              "offset": 248980,
+              "duration": 1500
+            },
+            {
+              "text": "算 是",
+              "offset": 249400,
+              "duration": 1500
+            },
+            {
+              "text": "比 较",
+              "offset": 249820,
+              "duration": 1500
+            },
+            {
+              "text": "小 众",
+              "offset": 250100,
+              "duration": 1500
+            },
+            {
+              "text": "了 因为",
+              "offset": 250460,
+              "duration": 1500
+            },
+            {
+              "text": "这 几",
+              "offset": 250760,
+              "duration": 1500
+            },
+            {
+              "text": "年 看到",
+              "offset": 251020,
+              "duration": 1500
+            },
+            {
+              "text": "R ub",
+              "offset": 251680,
+              "duration": 1500
+            },
+            {
+              "text": "y 的",
+              "offset": 251980,
+              "duration": 1500
+            },
+            {
+              "text": "东 西",
+              "offset": 252120,
+              "duration": 1500
+            },
+            {
+              "text": "其实",
+              "offset": 252380,
+              "duration": 1500
+            },
+            {
+              "text": "已经 比",
+              "offset": 252620,
+              "duration": 1500
+            },
+            {
+              "text": "较 少",
+              "offset": 252940,
+              "duration": 1500
+            },
+            {
+              "text": "了 项",
+              "offset": 253220,
+              "duration": 1500
+            },
+            {
+              "text": "目 部",
+              "offset": 253860,
+              "duration": 1500
+            },
+            {
+              "text": "署 推",
+              "offset": 254120,
+              "duration": 1500
+            },
+            {
+              "text": "荐 的是",
+              "offset": 254580,
+              "duration": 1500
+            },
+            {
+              "text": "它 自己",
+              "offset": 254960,
+              "duration": 1500
+            },
+            {
+              "text": "的 一个",
+              "offset": 255320,
+              "duration": 1500
+            },
+            {
+              "text": "工 具",
+              "offset": 255620,
+              "duration": 1500
+            },
+            {
+              "text": "感 觉",
+              "offset": 255980,
+              "duration": 1500
+            },
+            {
+              "text": "稍 微",
+              "offset": 256400,
+              "duration": 1500
+            },
+            {
+              "text": "有 点",
+              "offset": 256780,
+              "duration": 1500
+            },
+            {
+              "text": "麻 烦",
+              "offset": 256920,
+              "duration": 1500
+            },
+            {
+              "text": "我就",
+              "offset": 257280,
+              "duration": 1500
+            },
+            {
+              "text": "没有 尝",
+              "offset": 257500,
+              "duration": 1500
+            },
+            {
+              "text": "试 所以",
+              "offset": 257900,
+              "duration": 1500
+            },
+            {
+              "text": "可以 先",
+              "offset": 258740,
+              "duration": 1500
+            },
+            {
+              "text": "到 在",
+              "offset": 259260,
+              "duration": 1500
+            },
+            {
+              "text": "线 的",
+              "offset": 259820,
+              "duration": 1500
+            },
+            {
+              "text": "版 本",
+              "offset": 260080,
+              "duration": 1500
+            },
+            {
+              "text": "非 Z.",
+              "offset": 260420,
+              "duration": 1500
+            },
+            {
+              "text": "do 里",
+              "offset": 260880,
+              "duration": 1500
+            },
+            {
+              "text": "去",
+              "offset": 261200,
+              "duration": 1500
+            },
+            {
+              "text": "看一下",
+              "offset": 261400,
+              "duration": 1500
+            },
+            {
+              "text": "功 能",
+              "offset": 261700,
+              "duration": 1500
+            },
+            {
+              "text": "基 础",
+              "offset": 262220,
+              "duration": 1500
+            },
+            {
+              "text": "使 用",
+              "offset": 262840,
+              "duration": 1500
+            },
+            {
+              "text": "也是 免",
+              "offset": 263120,
+              "duration": 1500
+            },
+            {
+              "text": "费 的",
+              "offset": 263620,
+              "duration": 1500
+            },
+            {
+              "text": "使 用",
+              "offset": 263920,
+              "duration": 1500
+            },
+            {
+              "text": "上 来",
+              "offset": 264620,
+              "duration": 1500
+            },
+            {
+              "text": "说 它",
+              "offset": 264860,
+              "duration": 1500
+            },
+            {
+              "text": "是 一个",
+              "offset": 265280,
+              "duration": 1500
+            },
+            {
+              "text": "可以 满",
+              "offset": 265640,
+              "duration": 1500
+            },
+            {
+              "text": "足 需要",
+              "offset": 266100,
+              "duration": 1500
+            },
+            {
+              "text": "的 看",
+              "offset": 266560,
+              "duration": 1500
+            },
+            {
+              "text": "板 工",
+              "offset": 266840,
+              "duration": 1500
+            },
+            {
+              "text": "具 它的",
+              "offset": 267120,
+              "duration": 1500
+            },
+            {
+              "text": "欢 迎",
+              "offset": 267960,
+              "duration": 1500
+            },
+            {
+              "text": "教 程",
+              "offset": 268360,
+              "duration": 1500
+            },
+            {
+              "text": "就是 在",
+              "offset": 268660,
+              "duration": 1500
+            },
+            {
+              "text": "自己 的",
+              "offset": 269280,
+              "duration": 1500
+            },
+            {
+              "text": "看 板",
+              "offset": 269620,
+              "duration": 1500
+            },
+            {
+              "text": "里 面",
+              "offset": 269940,
+              "duration": 1500
+            },
+            {
+              "text": "也 算",
+              "offset": 270240,
+              "duration": 1500
+            },
+            {
+              "text": "是 一个",
+              "offset": 270660,
+              "duration": 1500
+            },
+            {
+              "text": "完全 的",
+              "offset": 271100,
+              "duration": 1500
+            },
+            {
+              "text": "吃 自己",
+              "offset": 271760,
+              "duration": 1500
+            },
+            {
+              "text": "的 狗",
+              "offset": 272280,
+              "duration": 1500
+            },
+            {
+              "text": "粮 总",
+              "offset": 272520,
+              "duration": 1500
+            },
+            {
+              "text": "体 来",
+              "offset": 273380,
+              "duration": 1500
+            },
+            {
+              "text": "说 它",
+              "offset": 273660,
+              "duration": 1500
+            },
+            {
+              "text": "是 那",
+              "offset": 274200,
+              "duration": 1500
+            },
+            {
+              "text": "种 功",
+              "offset": 274520,
+              "duration": 1500
+            },
+            {
+              "text": "能 不是",
+              "offset": 274940,
+              "duration": 1500
+            },
+            {
+              "text": "很 花",
+              "offset": 275280,
+              "duration": 1500
+            },
+            {
+              "text": "哨 但是",
+              "offset": 275660,
+              "duration": 1500
+            },
+            {
+              "text": "流 程",
+              "offset": 276080,
+              "duration": 1500
+            },
+            {
+              "text": "很 讲",
+              "offset": 276520,
+              "duration": 1500
+            },
+            {
+              "text": "究 的",
+              "offset": 276880,
+              "duration": 1500
+            },
+            {
+              "text": "看 板",
+              "offset": 277160,
+              "duration": 1500
+            },
+            {
+              "text": "工 具",
+              "offset": 277380,
+              "duration": 1500
+            },
+            {
+              "text": "它 希望",
+              "offset": 277700,
+              "duration": 1500
+            },
+            {
+              "text": "的 就是",
+              "offset": 278560,
+              "duration": 1500
+            },
+            {
+              "text": "帮 你",
+              "offset": 278960,
+              "duration": 1500
+            },
+            {
+              "text": "把 事情",
+              "offset": 279460,
+              "duration": 1500
+            },
+            {
+              "text": "推 进",
+              "offset": 279900,
+              "duration": 1500
+            },
+            {
+              "text": "下去 而",
+              "offset": 280240,
+              "duration": 1500
+            },
+            {
+              "text": "不是 把",
+              "offset": 280780,
+              "duration": 1500
+            },
+            {
+              "text": "看 板",
+              "offset": 281300,
+              "duration": 1500
+            },
+            {
+              "text": "去 装",
+              "offset": 281780,
+              "duration": 1500
+            },
+            {
+              "text": "修 成",
+              "offset": 282280,
+              "duration": 1500
+            },
+            {
+              "text": "一个 游",
+              "offset": 282560,
+              "duration": 1500
+            },
+            {
+              "text": "戏 使",
+              "offset": 282880,
+              "duration": 1500
+            },
+            {
+              "text": "用",
+              "offset": 283560,
+              "duration": 1500
+            },
+            {
+              "text": "的时候",
+              "offset": 283680,
+              "duration": 1500
+            },
+            {
+              "text": "需要",
+              "offset": 283960,
+              "duration": 1500
+            },
+            {
+              "text": "注意",
+              "offset": 284260,
+              "duration": 1500
+            },
+            {
+              "text": "一下",
+              "offset": 284520,
+              "duration": 1500
+            },
+            {
+              "text": "它的 协",
+              "offset": 284740,
+              "duration": 1500
+            },
+            {
+              "text": "议 因为",
+              "offset": 285220,
+              "duration": 1500
+            },
+            {
+              "text": "它的 开",
+              "offset": 285620,
+              "duration": 1500
+            },
+            {
+              "text": "源 协",
+              "offset": 286200,
+              "duration": 1500
+            },
+            {
+              "text": "议 不是",
+              "offset": 286480,
+              "duration": 1500
+            },
+            {
+              "text": "像 M",
+              "offset": 287000,
+              "duration": 1500
+            },
+            {
+              "text": "IT 之",
+              "offset": 287460,
+              "duration": 1500
+            },
+            {
+              "text": "类 的",
+              "offset": 287920,
+              "duration": 1500
+            },
+            {
+              "text": "常 见",
+              "offset": 288160,
+              "duration": 1500
+            },
+            {
+              "text": "协 议",
+              "offset": 288460,
+              "duration": 1500
+            },
+            {
+              "text": "你 需要",
+              "offset": 288800,
+              "duration": 1500
+            },
+            {
+              "text": "看一下",
+              "offset": 289140,
+              "duration": 1500
+            },
+            {
+              "text": "内 容",
+              "offset": 289440,
+              "duration": 1500
+            },
+            {
+              "text": "另外",
+              "offset": 289940,
+              "duration": 1500
+            },
+            {
+              "text": "37 s",
+              "offset": 290520,
+              "duration": 1500
+            },
+            {
+              "text": "ign",
+              "offset": 291600,
+              "duration": 1500
+            },
+            {
+              "text": "al 的",
+              "offset": 291700,
+              "duration": 1500
+            },
+            {
+              "text": "网 站",
+              "offset": 291920,
+              "duration": 1500
+            },
+            {
+              "text": "上 有一",
+              "offset": 292300,
+              "duration": 1500
+            },
+            {
+              "text": "些 它的",
+              "offset": 292720,
+              "duration": 1500
+            },
+            {
+              "text": "企 业",
+              "offset": 293140,
+              "duration": 1500
+            },
+            {
+              "text": "的 文",
+              "offset": 293620,
+              "duration": 1500
+            },
+            {
+              "text": "化 的",
+              "offset": 294020,
+              "duration": 1500
+            },
+            {
+              "text": "介 绍",
+              "offset": 294320,
+              "duration": 1500
+            },
+            {
+              "text": "我觉得",
+              "offset": 294680,
+              "duration": 1500
+            },
+            {
+              "text": "这个 挺",
+              "offset": 295380,
+              "duration": 1500
+            },
+            {
+              "text": "有 意思",
+              "offset": 295740,
+              "duration": 1500
+            },
+            {
+              "text": "的 就",
+              "offset": 296060,
+              "duration": 1500
+            },
+            {
+              "text": "像 它",
+              "offset": 296400,
+              "duration": 1500
+            },
+            {
+              "text": "这里 边",
+              "offset": 296700,
+              "duration": 1500
+            },
+            {
+              "text": "的",
+              "offset": 297100,
+              "duration": 1500
+            },
+            {
+              "text": "work",
+              "offset": 297240,
+              "duration": 1500
+            },
+            {
+              "text": "isn",
+              "offset": 297680,
+              "duration": 1500
+            },
+            {
+              "text": "'t",
+              "offset": 297980,
+              "duration": 1500
+            },
+            {
+              "text": "work",
+              "offset": 298160,
+              "duration": 1500
+            },
+            {
+              "text": "我",
+              "offset": 298420,
+              "duration": 1500
+            },
+            {
+              "text": "非常的",
+              "offset": 298920,
+              "duration": 1500
+            },
+            {
+              "text": "赞 同",
+              "offset": 299300,
+              "duration": 1500
+            },
+            {
+              "text": "本 项",
+              "offset": 299680,
+              "duration": 1500
+            },
+            {
+              "text": "目 是",
+              "offset": 300500,
+              "duration": 1500
+            },
+            {
+              "text": "一个 用",
+              "offset": 300780,
+              "duration": 1500
+            },
+            {
+              "text": "够 语",
+              "offset": 301140,
+              "duration": 1500
+            },
+            {
+              "text": "言 开",
+              "offset": 301560,
+              "duration": 1500
+            },
+            {
+              "text": "发 的",
+              "offset": 301880,
+              "duration": 1500
+            },
+            {
+              "text": "通 用",
+              "offset": 302180,
+              "duration": 1500
+            },
+            {
+              "text": "的 3",
+              "offset": 302560,
+              "duration": 1500
+            },
+            {
+              "text": "D 2",
+              "offset": 302880,
+              "duration": 1500
+            },
+            {
+              "text": "D 的",
+              "offset": 303160,
+              "duration": 1500
+            },
+            {
+              "text": "游 戏",
+              "offset": 303400,
+              "duration": 1500
+            },
+            {
+              "text": "引 擎",
+              "offset": 303640,
+              "duration": 1500
+            },
+            {
+              "text": "那 底",
+              "offset": 303980,
+              "duration": 1500
+            },
+            {
+              "text": "层 的",
+              "offset": 304420,
+              "duration": 1500
+            },
+            {
+              "text": "渲 染",
+              "offset": 304740,
+              "duration": 1500
+            },
+            {
+              "text": "基 于",
+              "offset": 305080,
+              "duration": 1500
+            },
+            {
+              "text": "的是 V",
+              "offset": 305480,
+              "duration": 1500
+            },
+            {
+              "text": "il",
+              "offset": 305940,
+              "duration": 1500
+            },
+            {
+              "text": "com",
+              "offset": 306040,
+              "duration": 1500
+            },
+            {
+              "text": "的 AP",
+              "offset": 306160,
+              "duration": 1500
+            },
+            {
+              "text": "I 并",
+              "offset": 306640,
+              "duration": 1500
+            },
+            {
+              "text": "且 自",
+              "offset": 307440,
+              "duration": 1500
+            },
+            {
+              "text": "带 了",
+              "offset": 307880,
+              "duration": 1500
+            },
+            {
+              "text": "可 视",
+              "offset": 308140,
+              "duration": 1500
+            },
+            {
+              "text": "化 的",
+              "offset": 308360,
+              "duration": 1500
+            },
+            {
+              "text": "编 辑",
+              "offset": 308640,
+              "duration": 1500
+            },
+            {
+              "text": "器 目",
+              "offset": 308960,
+              "duration": 1500
+            },
+            {
+              "text": "标 就是",
+              "offset": 309480,
+              "duration": 1500
+            },
+            {
+              "text": "提 供",
+              "offset": 309960,
+              "duration": 1500
+            },
+            {
+              "text": "一个 更",
+              "offset": 310340,
+              "duration": 1500
+            },
+            {
+              "text": "现 代",
+              "offset": 310700,
+              "duration": 1500
+            },
+            {
+              "text": "更 易",
+              "offset": 311080,
+              "duration": 1500
+            },
+            {
+              "text": "于 上",
+              "offset": 311400,
+              "duration": 1500
+            },
+            {
+              "text": "手 的",
+              "offset": 311640,
+              "duration": 1500
+            },
+            {
+              "text": "游 戏",
+              "offset": 311940,
+              "duration": 1500
+            },
+            {
+              "text": "引 擎",
+              "offset": 312280,
+              "duration": 1500
+            },
+            {
+              "text": "与 很多",
+              "offset": 312680,
+              "duration": 1500
+            },
+            {
+              "text": "的 游",
+              "offset": 313500,
+              "duration": 1500
+            },
+            {
+              "text": "戏 框",
+              "offset": 313760,
+              "duration": 1500
+            },
+            {
+              "text": "架 不同",
+              "offset": 313980,
+              "duration": 1500
+            },
+            {
+              "text": "的是 它",
+              "offset": 314340,
+              "duration": 1500
+            },
+            {
+              "text": "不是 那",
+              "offset": 314860,
+              "duration": 1500
+            },
+            {
+              "text": "种 你",
+              "offset": 315280,
+              "duration": 1500
+            },
+            {
+              "text": "写 完",
+              "offset": 315640,
+              "duration": 1500
+            },
+            {
+              "text": "逻 辑",
+              "offset": 316140,
+              "duration": 1500
+            },
+            {
+              "text": "就 能",
+              "offset": 316500,
+              "duration": 1500
+            },
+            {
+              "text": "靠 一个",
+              "offset": 316780,
+              "duration": 1500
+            },
+            {
+              "text": "引 擎",
+              "offset": 317200,
+              "duration": 1500
+            },
+            {
+              "text": "去 跑",
+              "offset": 317480,
+              "duration": 1500
+            },
+            {
+              "text": "而 是",
+              "offset": 317920,
+              "duration": 1500
+            },
+            {
+              "text": "需要 你",
+              "offset": 318360,
+              "duration": 1500
+            },
+            {
+              "text": "自己 实",
+              "offset": 318840,
+              "duration": 1500
+            },
+            {
+              "text": "现 渲",
+              "offset": 319340,
+              "duration": 1500
+            },
+            {
+              "text": "染 编",
+              "offset": 319740,
+              "duration": 1500
+            },
+            {
+              "text": "辑 和",
+              "offset": 320120,
+              "duration": 1500
+            },
+            {
+              "text": "资 源",
+              "offset": 320460,
+              "duration": 1500
+            },
+            {
+              "text": "的 一个",
+              "offset": 320740,
+              "duration": 1500
+            },
+            {
+              "text": "体 系",
+              "offset": 321000,
+              "duration": 1500
+            },
+            {
+              "text": "另外 它",
+              "offset": 321840,
+              "duration": 1500
+            },
+            {
+              "text": "用 够",
+              "offset": 322480,
+              "duration": 1500
+            },
+            {
+              "text": "这 种",
+              "offset": 322880,
+              "duration": 1500
+            },
+            {
+              "text": "流 行",
+              "offset": 323140,
+              "duration": 1500
+            },
+            {
+              "text": "的 这",
+              "offset": 323480,
+              "duration": 1500
+            },
+            {
+              "text": "种 系",
+              "offset": 323720,
+              "duration": 1500
+            },
+            {
+              "text": "统 语",
+              "offset": 323960,
+              "duration": 1500
+            },
+            {
+              "text": "言 来",
+              "offset": 324200,
+              "duration": 1500
+            },
+            {
+              "text": "去 搞",
+              "offset": 324420,
+              "duration": 1500
+            },
+            {
+              "text": "游 戏",
+              "offset": 324680,
+              "duration": 1500
+            },
+            {
+              "text": "本 身",
+              "offset": 324980,
+              "duration": 1500
+            },
+            {
+              "text": "也 就是",
+              "offset": 325320,
+              "duration": 1500
+            },
+            {
+              "text": "一个 挺",
+              "offset": 325800,
+              "duration": 1500
+            },
+            {
+              "text": "有 意思",
+              "offset": 326100,
+              "duration": 1500
+            },
+            {
+              "text": "的 事情",
+              "offset": 326360,
+              "duration": 1500
+            },
+            {
+              "text": "那 本",
+              "offset": 327300,
+              "duration": 1500
+            },
+            {
+              "text": "项 目",
+              "offset": 327900,
+              "duration": 1500
+            },
+            {
+              "text": "力 图",
+              "offset": 328220,
+              "duration": 1500
+            },
+            {
+              "text": "在 场",
+              "offset": 328660,
+              "duration": 1500
+            },
+            {
+              "text": "景 渲",
+              "offset": 329160,
+              "duration": 1500
+            },
+            {
+              "text": "染 资",
+              "offset": 329620,
+              "duration": 1500
+            },
+            {
+              "text": "源 管",
+              "offset": 329980,
+              "duration": 1500
+            },
+            {
+              "text": "理 等",
+              "offset": 330260,
+              "duration": 1500
+            },
+            {
+              "text": "方面 都",
+              "offset": 330500,
+              "duration": 1500
+            },
+            {
+              "text": "去 覆",
+              "offset": 331140,
+              "duration": 1500
+            },
+            {
+              "text": "盖 到",
+              "offset": 331560,
+              "duration": 1500
+            },
+            {
+              "text": "2 D",
+              "offset": 331840,
+              "duration": 1500
+            },
+            {
+              "text": "3 D",
+              "offset": 332120,
+              "duration": 1500
+            },
+            {
+              "text": "两 种",
+              "offset": 332440,
+              "duration": 1500
+            },
+            {
+              "text": "模 式",
+              "offset": 332740,
+              "duration": 1500
+            },
+            {
+              "text": "方 便",
+              "offset": 333160,
+              "duration": 1500
+            },
+            {
+              "text": "用 户",
+              "offset": 333760,
+              "duration": 1500
+            },
+            {
+              "text": "从 简",
+              "offset": 334100,
+              "duration": 1500
+            },
+            {
+              "text": "单 的",
+              "offset": 334640,
+              "duration": 1500
+            },
+            {
+              "text": "小 游",
+              "offset": 334820,
+              "duration": 1500
+            },
+            {
+              "text": "戏 到",
+              "offset": 335100,
+              "duration": 1500
+            },
+            {
+              "text": "复 杂",
+              "offset": 335400,
+              "duration": 1500
+            },
+            {
+              "text": "的 游",
+              "offset": 335700,
+              "duration": 1500
+            },
+            {
+              "text": "戏 场",
+              "offset": 335940,
+              "duration": 1500
+            },
+            {
+              "text": "景 来",
+              "offset": 336200,
+              "duration": 1500
+            },
+            {
+              "text": "去 创",
+              "offset": 336560,
+              "duration": 1500
+            },
+            {
+              "text": "建 原",
+              "offset": 336800,
+              "duration": 1500
+            },
+            {
+              "text": "型 那",
+              "offset": 337060,
+              "duration": 1500
+            },
+            {
+              "text": "看 起",
+              "offset": 337920,
+              "duration": 1500
+            },
+            {
+              "text": "来 从",
+              "offset": 338320,
+              "duration": 1500
+            },
+            {
+              "text": "功 能",
+              "offset": 338580,
+              "duration": 1500
+            },
+            {
+              "text": "上",
+              "offset": 338900,
+              "duration": 1500
+            },
+            {
+              "text": "我觉得",
+              "offset": 339080,
+              "duration": 1500
+            },
+            {
+              "text": "最 有",
+              "offset": 339420,
+              "duration": 1500
+            },
+            {
+              "text": "意思 的",
+              "offset": 339740,
+              "duration": 1500
+            },
+            {
+              "text": "就是 它",
+              "offset": 340100,
+              "duration": 1500
+            },
+            {
+              "text": "支持 了",
+              "offset": 340460,
+              "duration": 1500
+            },
+            {
+              "text": "本 地",
+              "offset": 340940,
+              "duration": 1500
+            },
+            {
+              "text": "的 AI",
+              "offset": 341240,
+              "duration": 1500
+            },
+            {
+              "text": "你可以",
+              "offset": 341600,
+              "duration": 1500
+            },
+            {
+              "text": "看到",
+              "offset": 342240,
+              "duration": 1500
+            },
+            {
+              "text": "直接 输",
+              "offset": 342600,
+              "duration": 1500
+            },
+            {
+              "text": "入 内",
+              "offset": 343080,
+              "duration": 1500
+            },
+            {
+              "text": "容 AI",
+              "offset": 343320,
+              "duration": 1500
+            },
+            {
+              "text": "就 能",
+              "offset": 343840,
+              "duration": 1500
+            },
+            {
+              "text": "来 辅",
+              "offset": 344220,
+              "duration": 1500
+            },
+            {
+              "text": "助 去",
+              "offset": 344600,
+              "duration": 1500
+            },
+            {
+              "text": "创 建",
+              "offset": 344920,
+              "duration": 1500
+            },
+            {
+              "text": "对 象",
+              "offset": 345260,
+              "duration": 1500
+            },
+            {
+              "text": "但是 咱",
+              "offset": 345660,
+              "duration": 1500
+            },
+            {
+              "text": "就 说",
+              "offset": 346580,
+              "duration": 1500
+            },
+            {
+              "text": "一 句",
+              "offset": 346860,
+              "duration": 1500
+            },
+            {
+              "text": "这个 输",
+              "offset": 347100,
+              "duration": 1500
+            },
+            {
+              "text": "入 框",
+              "offset": 347500,
+              "duration": 1500
+            },
+            {
+              "text": "是不是",
+              "offset": 347780,
+              "duration": 1500
+            },
+            {
+              "text": "做 的",
+              "offset": 347980,
+              "duration": 1500
+            },
+            {
+              "text": "有 点",
+              "offset": 348260,
+              "duration": 1500
+            },
+            {
+              "text": "太 不",
+              "offset": 348420,
+              "duration": 1500
+            },
+            {
+              "text": "友 好了",
+              "offset": 348700,
+              "duration": 1500
+            },
+            {
+              "text": "明 显",
+              "offset": 349100,
+              "duration": 1500
+            },
+            {
+              "text": "输 入",
+              "offset": 349940,
+              "duration": 1500
+            },
+            {
+              "text": "的 内",
+              "offset": 350200,
+              "duration": 1500
+            },
+            {
+              "text": "容 长",
+              "offset": 350440,
+              "duration": 1500
+            },
+            {
+              "text": "了 以",
+              "offset": 350760,
+              "duration": 1500
+            },
+            {
+              "text": "后 前",
+              "offset": 351020,
+              "duration": 1500
+            },
+            {
+              "text": "面 就",
+              "offset": 351420,
+              "duration": 1500
+            },
+            {
+              "text": "看 不",
+              "offset": 351620,
+              "duration": 1500
+            },
+            {
+              "text": "到了",
+              "offset": 351840,
+              "duration": 1500
+            },
+            {
+              "text": "还有",
+              "offset": 352140,
+              "duration": 1500
+            },
+            {
+              "text": "就是 本",
+              "offset": 352680,
+              "duration": 1500
+            },
+            {
+              "text": "项 目",
+              "offset": 353140,
+              "duration": 1500
+            },
+            {
+              "text": "给 出",
+              "offset": 353380,
+              "duration": 1500
+            },
+            {
+              "text": "的 一些",
+              "offset": 353680,
+              "duration": 1500
+            },
+            {
+              "text": "参 考",
+              "offset": 353980,
+              "duration": 1500
+            },
+            {
+              "text": "的 指",
+              "offset": 354560,
+              "duration": 1500
+            },
+            {
+              "text": "标",
+              "offset": 354800,
+              "duration": 1500
+            },
+            {
+              "text": "我觉得",
+              "offset": 354980,
+              "duration": 1500
+            },
+            {
+              "text": "比 较",
+              "offset": 355340,
+              "duration": 1500
+            },
+            {
+              "text": "懵 比如",
+              "offset": 355760,
+              "duration": 1500
+            },
+            {
+              "text": "像 这个",
+              "offset": 356540,
+              "duration": 1500
+            },
+            {
+              "text": "空 物",
+              "offset": 356920,
+              "duration": 1500
+            },
+            {
+              "text": "体 的",
+              "offset": 357380,
+              "duration": 1500
+            },
+            {
+              "text": "高 帧",
+              "offset": 357700,
+              "duration": 1500
+            },
+            {
+              "text": "率 它",
+              "offset": 358020,
+              "duration": 1500
+            },
+            {
+              "text": "有 什么",
+              "offset": 358620,
+              "duration": 1500
+            },
+            {
+              "text": "用 呢",
+              "offset": 358840,
+              "duration": 1500
+            },
+            {
+              "text": "后 来",
+              "offset": 359220,
+              "duration": 1500
+            },
+            {
+              "text": "我 发",
+              "offset": 359820,
+              "duration": 1500
+            },
+            {
+              "text": "现在 H",
+              "offset": 360120,
+              "duration": 1500
+            },
+            {
+              "text": "acker",
+              "offset": 360620,
+              "duration": 1500
+            },
+            {
+              "text": "News",
+              "offset": 360740,
+              "duration": 1500
+            },
+            {
+              "text": "上 同",
+              "offset": 360940,
+              "duration": 1500
+            },
+            {
+              "text": "样 也",
+              "offset": 361400,
+              "duration": 1500
+            },
+            {
+              "text": "被 大家",
+              "offset": 361780,
+              "duration": 1500
+            },
+            {
+              "text": "吐 槽",
+              "offset": 362160,
+              "duration": 1500
+            },
+            {
+              "text": "了 本",
+              "offset": 362480,
+              "duration": 1500
+            },
+            {
+              "text": "项 目",
+              "offset": 363240,
+              "duration": 1500
+            },
+            {
+              "text": "是 一",
+              "offset": 363540,
+              "duration": 1500
+            },
+            {
+              "text": "份 围",
+              "offset": 363880,
+              "duration": 1500
+            },
+            {
+              "text": "绕 巨",
+              "offset": 364200,
+              "duration": 1500
+            },
+            {
+              "text": "身 智",
+              "offset": 364580,
+              "duration": 1500
+            },
+            {
+              "text": "能 的",
+              "offset": 364960,
+              "duration": 1500
+            },
+            {
+              "text": "学 习",
+              "offset": 365240,
+              "duration": 1500
+            },
+            {
+              "text": "与 研",
+              "offset": 365620,
+              "duration": 1500
+            },
+            {
+              "text": "究 的",
+              "offset": 365900,
+              "duration": 1500
+            },
+            {
+              "text": "指 南",
+              "offset": 366180,
+              "duration": 1500
+            },
+            {
+              "text": "20",
+              "offset": 366520,
+              "duration": 1500
+            },
+            {
+              "text": "25 年",
+              "offset": 366920,
+              "duration": 1500
+            },
+            {
+              "text": "人 型",
+              "offset": 367340,
+              "duration": 1500
+            },
+            {
+              "text": "机 器",
+              "offset": 367780,
+              "duration": 1500
+            },
+            {
+              "text": "人 行",
+              "offset": 368020,
+              "duration": 1500
+            },
+            {
+              "text": "业 可以",
+              "offset": 368280,
+              "duration": 1500
+            },
+            {
+              "text": "说 是",
+              "offset": 368640,
+              "duration": 1500
+            },
+            {
+              "text": "砰 了",
+              "offset": 368920,
+              "duration": 1500
+            },
+            {
+              "text": "一下 就",
+              "offset": 369180,
+              "duration": 1500
+            },
+            {
+              "text": "活 起",
+              "offset": 369440,
+              "duration": 1500
+            },
+            {
+              "text": "来了 就",
+              "offset": 369740,
+              "duration": 1500
+            },
+            {
+              "text": "连 马",
+              "offset": 370500,
+              "duration": 1500
+            },
+            {
+              "text": "斯 克",
+              "offset": 370780,
+              "duration": 1500
+            },
+            {
+              "text": "都 表示",
+              "offset": 371020,
+              "duration": 1500
+            },
+            {
+              "text": "未 来",
+              "offset": 371540,
+              "duration": 1500
+            },
+            {
+              "text": "他 的人",
+              "offset": 372000,
+              "duration": 1500
+            },
+            {
+              "text": "型 机",
+              "offset": 372280,
+              "duration": 1500
+            },
+            {
+              "text": "器 人",
+              "offset": 372600,
+              "duration": 1500
+            },
+            {
+              "text": "会 超",
+              "offset": 372840,
+              "duration": 1500
+            },
+            {
+              "text": "过 特",
+              "offset": 373240,
+              "duration": 1500
+            },
+            {
+              "text": "斯 拉",
+              "offset": 373600,
+              "duration": 1500
+            },
+            {
+              "text": "电 车",
+              "offset": 373820,
+              "duration": 1500
+            },
+            {
+              "text": "的 业",
+              "offset": 374160,
+              "duration": 1500
+            },
+            {
+              "text": "务 可以",
+              "offset": 374400,
+              "duration": 1500
+            },
+            {
+              "text": "创 造",
+              "offset": 375340,
+              "duration": 1500
+            },
+            {
+              "text": "超 过",
+              "offset": 375860,
+              "duration": 1500
+            },
+            {
+              "text": "万 亿",
+              "offset": 376360,
+              "duration": 1500
+            },
+            {
+              "text": "的 市",
+              "offset": 376620,
+              "duration": 1500
+            },
+            {
+              "text": "值 今年",
+              "offset": 376860,
+              "duration": 1500
+            },
+            {
+              "text": "整 体",
+              "offset": 378000,
+              "duration": 1500
+            },
+            {
+              "text": "人 型",
+              "offset": 378440,
+              "duration": 1500
+            },
+            {
+              "text": "机 器",
+              "offset": 378680,
+              "duration": 1500
+            },
+            {
+              "text": "人 的",
+              "offset": 378920,
+              "duration": 1500
+            },
+            {
+              "text": "市 场",
+              "offset": 379100,
+              "duration": 1500
+            },
+            {
+              "text": "大概 是",
+              "offset": 379440,
+              "duration": 1500
+            },
+            {
+              "text": "5000",
+              "offset": 379960,
+              "duration": 1500
+            },
+            {
+              "text": "亿 预",
+              "offset": 380220,
+              "duration": 1500
+            },
+            {
+              "text": "测 到",
+              "offset": 381080,
+              "duration": 1500
+            },
+            {
+              "text": "20",
+              "offset": 381460,
+              "duration": 1500
+            },
+            {
+              "text": "30 年",
+              "offset": 381640,
+              "duration": 1500
+            },
+            {
+              "text": "这个 数",
+              "offset": 382100,
+              "duration": 1500
+            },
+            {
+              "text": "字 就",
+              "offset": 382520,
+              "duration": 1500
+            },
+            {
+              "text": "会 突",
+              "offset": 382820,
+              "duration": 1500
+            },
+            {
+              "text": "破 万",
+              "offset": 383100,
+              "duration": 1500
+            },
+            {
+              "text": "亿 的",
+              "offset": 383440,
+              "duration": 1500
+            },
+            {
+              "text": "大 关",
+              "offset": 383620,
+              "duration": 1500
+            },
+            {
+              "text": "这是",
+              "offset": 383920,
+              "duration": 1500
+            },
+            {
+              "text": "一个",
+              "offset": 384500,
+              "duration": 1500
+            },
+            {
+              "text": "非常 值",
+              "offset": 384780,
+              "duration": 1500
+            },
+            {
+              "text": "得 关",
+              "offset": 385320,
+              "duration": 1500
+            },
+            {
+              "text": "注 的",
+              "offset": 385620,
+              "duration": 1500
+            },
+            {
+              "text": "赛 道",
+              "offset": 385880,
+              "duration": 1500
+            },
+            {
+              "text": "这 周",
+              "offset": 386260,
+              "duration": 1500
+            },
+            {
+              "text": "我 也是",
+              "offset": 387000,
+              "duration": 1500
+            },
+            {
+              "text": "去 参",
+              "offset": 387520,
+              "duration": 1500
+            },
+            {
+              "text": "加 了",
+              "offset": 387920,
+              "duration": 1500
+            },
+            {
+              "text": "一个 机",
+              "offset": 388180,
+              "duration": 1500
+            },
+            {
+              "text": "器 人",
+              "offset": 388480,
+              "duration": 1500
+            },
+            {
+              "text": "的 活",
+              "offset": 388680,
+              "duration": 1500
+            },
+            {
+              "text": "动 对",
+              "offset": 388980,
+              "duration": 1500
+            },
+            {
+              "text": "这 方面",
+              "offset": 389380,
+              "duration": 1500
+            },
+            {
+              "text": "非常 感",
+              "offset": 389800,
+              "duration": 1500
+            },
+            {
+              "text": "兴 趣",
+              "offset": 390320,
+              "duration": 1500
+            },
+            {
+              "text": "所以 也",
+              "offset": 390620,
+              "duration": 1500
+            },
+            {
+              "text": "就 分享",
+              "offset": 391180,
+              "duration": 1500
+            },
+            {
+              "text": "一下",
+              "offset": 391540,
+              "duration": 1500
+            },
+            {
+              "text": "这个 项",
+              "offset": 391760,
+              "duration": 1500
+            },
+            {
+              "text": "目 本",
+              "offset": 392260,
+              "duration": 1500
+            },
+            {
+              "text": "项 目",
+              "offset": 392960,
+              "duration": 1500
+            },
+            {
+              "text": "的 核",
+              "offset": 393220,
+              "duration": 1500
+            },
+            {
+              "text": "心 也是",
+              "offset": 393460,
+              "duration": 1500
+            },
+            {
+              "text": "比 较",
+              "offset": 393800,
+              "duration": 1500
+            },
+            {
+              "text": "明 确",
+              "offset": 394000,
+              "duration": 1500
+            },
+            {
+              "text": "就是 帮",
+              "offset": 394320,
+              "duration": 1500
+            },
+            {
+              "text": "你 把",
+              "offset": 394720,
+              "duration": 1500
+            },
+            {
+              "text": "机 器",
+              "offset": 395020,
+              "duration": 1500
+            },
+            {
+              "text": "人 感",
+              "offset": 395320,
+              "duration": 1500
+            },
+            {
+              "text": "知 决",
+              "offset": 395820,
+              "duration": 1500
+            },
+            {
+              "text": "策 学",
+              "offset": 396420,
+              "duration": 1500
+            },
+            {
+              "text": "习 行",
+              "offset": 396840,
+              "duration": 1500
+            },
+            {
+              "text": "动 这",
+              "offset": 397140,
+              "duration": 1500
+            },
+            {
+              "text": "条 技",
+              "offset": 397520,
+              "duration": 1500
+            },
+            {
+              "text": "术 路",
+              "offset": 397780,
+              "duration": 1500
+            },
+            {
+              "text": "径 给",
+              "offset": 398080,
+              "duration": 1500
+            },
+            {
+              "text": "你 串",
+              "offset": 398380,
+              "duration": 1500
+            },
+            {
+              "text": "联 起",
+              "offset": 398640,
+              "duration": 1500
+            },
+            {
+              "text": "来 我",
+              "offset": 398900,
+              "duration": 1500
+            },
+            {
+              "text": "相信",
+              "offset": 399460,
+              "duration": 1500
+            },
+            {
+              "text": "很多 人",
+              "offset": 399700,
+              "duration": 1500
+            },
+            {
+              "text": "对 于",
+              "offset": 400200,
+              "duration": 1500
+            },
+            {
+              "text": "巨 身",
+              "offset": 400480,
+              "duration": 1500
+            },
+            {
+              "text": "智 能",
+              "offset": 400740,
+              "duration": 1500
+            },
+            {
+              "text": "的 印",
+              "offset": 401000,
+              "duration": 1500
+            },
+            {
+              "text": "象 还是",
+              "offset": 401300,
+              "duration": 1500
+            },
+            {
+              "text": "停 留",
+              "offset": 401720,
+              "duration": 1500
+            },
+            {
+              "text": "在 机",
+              "offset": 402020,
+              "duration": 1500
+            },
+            {
+              "text": "器 人",
+              "offset": 402400,
+              "duration": 1500
+            },
+            {
+              "text": "很 火",
+              "offset": 402640,
+              "duration": 1500
+            },
+            {
+              "text": "但",
+              "offset": 403040,
+              "duration": 1500
+            },
+            {
+              "text": "我不知道",
+              "offset": 403320,
+              "duration": 1500
+            },
+            {
+              "text": "从 何",
+              "offset": 403620,
+              "duration": 1500
+            },
+            {
+              "text": "下 手",
+              "offset": 404020,
+              "duration": 1500
+            },
+            {
+              "text": "这个",
+              "offset": 404360,
+              "duration": 1500
+            },
+            {
+              "text": "时候",
+              "offset": 404860,
+              "duration": 1500
+            },
+            {
+              "text": "我觉得",
+              "offset": 405140,
+              "duration": 1500
+            },
+            {
+              "text": "你就",
+              "offset": 405500,
+              "duration": 1500
+            },
+            {
+              "text": "需要 找",
+              "offset": 405820,
+              "duration": 1500
+            },
+            {
+              "text": "一 份",
+              "offset": 406580,
+              "duration": 1500
+            },
+            {
+              "text": "方 便",
+              "offset": 406920,
+              "duration": 1500
+            },
+            {
+              "text": "并 且",
+              "offset": 407320,
+              "duration": 1500
+            },
+            {
+              "text": "全 面",
+              "offset": 407640,
+              "duration": 1500
+            },
+            {
+              "text": "的 资",
+              "offset": 407980,
+              "duration": 1500
+            },
+            {
+              "text": "料 来",
+              "offset": 408280,
+              "duration": 1500
+            },
+            {
+              "text": "去 做",
+              "offset": 408560,
+              "duration": 1500
+            },
+            {
+              "text": "指 引",
+              "offset": 408880,
+              "duration": 1500
+            },
+            {
+              "text": "所以",
+              "offset": 409260,
+              "duration": 1500
+            },
+            {
+              "text": "这个",
+              "offset": 409800,
+              "duration": 1500
+            },
+            {
+              "text": "时候 你",
+              "offset": 410160,
+              "duration": 1500
+            },
+            {
+              "text": "需要 做",
+              "offset": 410440,
+              "duration": 1500
+            },
+            {
+              "text": "的 就是",
+              "offset": 410840,
+              "duration": 1500
+            },
+            {
+              "text": "关 注",
+              "offset": 411200,
+              "duration": 1500
+            },
+            {
+              "text": "IT 咖",
+              "offset": 411680,
+              "duration": 1500
+            },
+            {
+              "text": "啡 馆",
+              "offset": 412260,
+              "duration": 1500
+            },
+            {
+              "text": "好了 最",
+              "offset": 413000,
+              "duration": 1500
+            },
+            {
+              "text": "后 还是",
+              "offset": 413620,
+              "duration": 1500
+            },
+            {
+              "text": "分享 两",
+              "offset": 414020,
+              "duration": 1500
+            },
+            {
+              "text": "份 资",
+              "offset": 414360,
+              "duration": 1500
+            },
+            {
+              "text": "料 第一",
+              "offset": 414600,
+              "duration": 1500
+            },
+            {
+              "text": "份 是",
+              "offset": 415040,
+              "duration": 1500
+            },
+            {
+              "text": "从 零",
+              "offset": 415500,
+              "duration": 1500
+            },
+            {
+              "text": "开始 构",
+              "offset": 415900,
+              "duration": 1500
+            },
+            {
+              "text": "建 智",
+              "offset": 416340,
+              "duration": 1500
+            },
+            {
+              "text": "能 体",
+              "offset": 416660,
+              "duration": 1500
+            },
+            {
+              "text": "这 份",
+              "offset": 416980,
+              "duration": 1500
+            },
+            {
+              "text": "资 料",
+              "offset": 417840,
+              "duration": 1500
+            },
+            {
+              "text": "是 D",
+              "offset": 418140,
+              "duration": 1500
+            },
+            {
+              "text": "ata",
+              "offset": 418680,
+              "duration": 1500
+            },
+            {
+              "text": "V",
+              "offset": 418780,
+              "duration": 1500
+            },
+            {
+              "text": "ail",
+              "offset": 418900,
+              "duration": 1500
+            },
+            {
+              "text": "社 区",
+              "offset": 419000,
+              "duration": 1500
+            },
+            {
+              "text": "推 出",
+              "offset": 419400,
+              "duration": 1500
+            },
+            {
+              "text": "的 系",
+              "offset": 419980,
+              "duration": 1500
+            },
+            {
+              "text": "统 性",
+              "offset": 420300,
+              "duration": 1500
+            },
+            {
+              "text": "的 智",
+              "offset": 420660,
+              "duration": 1500
+            },
+            {
+              "text": "能 体",
+              "offset": 421040,
+              "duration": 1500
+            },
+            {
+              "text": "学 习",
+              "offset": 421320,
+              "duration": 1500
+            },
+            {
+              "text": "的 教",
+              "offset": 421720,
+              "duration": 1500
+            },
+            {
+              "text": "程 希望",
+              "offset": 421980,
+              "duration": 1500
+            },
+            {
+              "text": "能 够",
+              "offset": 423060,
+              "duration": 1500
+            },
+            {
+              "text": "帮 你",
+              "offset": 423460,
+              "duration": 1500
+            },
+            {
+              "text": "理 解",
+              "offset": 423740,
+              "duration": 1500
+            },
+            {
+              "text": "如何 通",
+              "offset": 424040,
+              "duration": 1500
+            },
+            {
+              "text": "过 代",
+              "offset": 424700,
+              "duration": 1500
+            },
+            {
+              "text": "码 来",
+              "offset": 425000,
+              "duration": 1500
+            },
+            {
+              "text": "去 开",
+              "offset": 425300,
+              "duration": 1500
+            },
+            {
+              "text": "发 智",
+              "offset": 425740,
+              "duration": 1500
+            },
+            {
+              "text": "能 体",
+              "offset": 426080,
+              "duration": 1500
+            },
+            {
+              "text": "的 整",
+              "offset": 426300,
+              "duration": 1500
+            },
+            {
+              "text": "个 流",
+              "offset": 426500,
+              "duration": 1500
+            },
+            {
+              "text": "程 构",
+              "offset": 426820,
+              "duration": 1500
+            },
+            {
+              "text": "建 属",
+              "offset": 427600,
+              "duration": 1500
+            },
+            {
+              "text": "于 自己",
+              "offset": 428080,
+              "duration": 1500
+            },
+            {
+              "text": "的 多",
+              "offset": 428480,
+              "duration": 1500
+            },
+            {
+              "text": "智 能",
+              "offset": 428920,
+              "duration": 1500
+            },
+            {
+              "text": "体 应",
+              "offset": 429160,
+              "duration": 1500
+            },
+            {
+              "text": "用 第二",
+              "offset": 429440,
+              "duration": 1500
+            },
+            {
+              "text": "个 是",
+              "offset": 430380,
+              "duration": 1500
+            },
+            {
+              "text": "中 美",
+              "offset": 430880,
+              "duration": 1500
+            },
+            {
+              "text": "机 器",
+              "offset": 431300,
+              "duration": 1500
+            },
+            {
+              "text": "人 发",
+              "offset": 431580,
+              "duration": 1500
+            },
+            {
+              "text": "展 深",
+              "offset": 431880,
+              "duration": 1500
+            },
+            {
+              "text": "度 分",
+              "offset": 432300,
+              "duration": 1500
+            },
+            {
+              "text": "析 报",
+              "offset": 432600,
+              "duration": 1500
+            },
+            {
+              "text": "告 最近",
+              "offset": 432820,
+              "duration": 1500
+            },
+            {
+              "text": "我 正",
+              "offset": 433580,
+              "duration": 1500
+            },
+            {
+              "text": "好 在",
+              "offset": 433880,
+              "duration": 1500
+            },
+            {
+              "text": "看 一些",
+              "offset": 434120,
+              "duration": 1500
+            },
+            {
+              "text": "跟 巨",
+              "offset": 434540,
+              "duration": 1500
+            },
+            {
+              "text": "身 智",
+              "offset": 435080,
+              "duration": 1500
+            },
+            {
+              "text": "能 机",
+              "offset": 435320,
+              "duration": 1500
+            },
+            {
+              "text": "器 人",
+              "offset": 435580,
+              "duration": 1500
+            },
+            {
+              "text": "相 关",
+              "offset": 435760,
+              "duration": 1500
+            },
+            {
+              "text": "的 内",
+              "offset": 436000,
+              "duration": 1500
+            },
+            {
+              "text": "容 所以",
+              "offset": 436240,
+              "duration": 1500
+            },
+            {
+              "text": "我就 发",
+              "offset": 437120,
+              "duration": 1500
+            },
+            {
+              "text": "现 了",
+              "offset": 437600,
+              "duration": 1500
+            },
+            {
+              "text": "这个 报",
+              "offset": 437860,
+              "duration": 1500
+            },
+            {
+              "text": "告 它",
+              "offset": 438320,
+              "duration": 1500
+            },
+            {
+              "text": "是 从",
+              "offset": 438920,
+              "duration": 1500
+            },
+            {
+              "text": "投 资",
+              "offset": 439360,
+              "duration": 1500
+            },
+            {
+              "text": "的 角",
+              "offset": 439700,
+              "duration": 1500
+            },
+            {
+              "text": "度 来",
+              "offset": 439960,
+              "duration": 1500
+            },
+            {
+              "text": "去 解",
+              "offset": 440320,
+              "duration": 1500
+            },
+            {
+              "text": "析 机",
+              "offset": 440680,
+              "duration": 1500
+            },
+            {
+              "text": "器 人",
+              "offset": 441040,
+              "duration": 1500
+            },
+            {
+              "text": "企 业",
+              "offset": 441260,
+              "duration": 1500
+            },
+            {
+              "text": "的 商",
+              "offset": 441740,
+              "duration": 1500
+            },
+            {
+              "text": "业 逻",
+              "offset": 441960,
+              "duration": 1500
+            },
+            {
+              "text": "辑 感",
+              "offset": 442320,
+              "duration": 1500
+            },
+            {
+              "text": "兴 趣",
+              "offset": 442900,
+              "duration": 1500
+            },
+            {
+              "text": "可以 来",
+              "offset": 443180,
+              "duration": 1500
+            },
+            {
+              "text": "看一下",
+              "offset": 443720,
+              "duration": 1500
+            },
+            {
+              "text": "好了 有",
+              "offset": 444100,
+              "duration": 1500
+            },
+            {
+              "text": "需要 的",
+              "offset": 444920,
+              "duration": 1500
+            },
+            {
+              "text": "可以",
+              "offset": 445240,
+              "duration": 1500
+            },
+            {
+              "text": "告诉 我",
+              "offset": 445360,
+              "duration": 1500
+            },
+            {
+              "text": "以上",
+              "offset": 445740,
+              "duration": 1500
+            },
+            {
+              "text": "就是 本",
+              "offset": 446060,
+              "duration": 1500
+            },
+            {
+              "text": "周 的",
+              "offset": 446540,
+              "duration": 1500
+            },
+            {
+              "text": "全部 内",
+              "offset": 446800,
+              "duration": 1500
+            },
+            {
+              "text": "容 我们",
+              "offset": 447160,
+              "duration": 1500
+            },
+            {
+              "text": "下次",
+              "offset": 447920,
+              "duration": 1500
+            },
+            {
+              "text": "再见",
+              "offset": 448240,
+              "duration": 1500
+            }
+          ]
+        }
+      }
+    ]
+  },
+  "connections": {
+    "RSS 订阅 (IT咖啡馆)": {
+      "main": [
+        [
+          {
+            "node": "Supadata 获取字幕",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Supadata 获取字幕": {
+      "main": [
+        [
+          {
+            "node": "AI 内容总结",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "AI 内容总结": {
+      "main": [
+        [
+          {
+            "node": "调整格式",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Google Gemini Model": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "AI 内容总结",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "调整格式": {
+      "main": [
+        [
+          {
+            "node": "Telegram 推送",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "versionId": "94f75756-ce8d-48dd-afa1-e8717a1e5b83",
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "instanceId": "26447db524178360e5852b10e7b3bd3228b2fb78213aa3950791f088033e32a4"
+  },
+  "id": "Yqa82OkBhXwHfDcK",
+  "tags": []
+}

@@ -1,0 +1,433 @@
+{
+  "name": "纯n8n爬取github推送到企业微信",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "hours"
+            }
+          ]
+        }
+      },
+      "name": "⏰ 每日定时",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1,
+      "position": [
+        -496,
+        -272
+      ],
+      "id": "98f0a629-6671-4a18-a815-cb986dc137ab"
+    },
+    {
+      "parameters": {
+        "jsCode": "return [\n  { json: { lang: '' } },\n  { json: { lang: 'python' } },\n  { json: { lang: 'javascript' } },\n  { json: { lang: 'java' } },\n  { json: { lang: 'go' } }\n];"
+      },
+      "name": "📝 定义语言",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -272,
+        -272
+      ],
+      "id": "5cd984d9-6f55-4296-bc3f-fc72fa93a47e"
+    },
+    {
+      "parameters": {
+        "url": "={{ 'https://github.com/trending/' + $json.lang + '?since=daily' }}",
+        "options": {
+          "response": {
+            "response": {
+              "responseFormat": "text"
+            }
+          }
+        }
+      },
+      "name": "🌐 爬取 GitHub",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.1,
+      "position": [
+        -64,
+        -272
+      ],
+      "id": "e42bf1b6-3025-42fa-9e67-b55334e099da"
+    },
+    {
+      "parameters": {
+        "extractionValues": {
+          "values": [
+            {
+              "key": "project_html",
+              "cssSelector": "article.Box-row",
+              "returnValue": "html",
+              "returnArray": true
+            }
+          ]
+        },
+        "options": {}
+      },
+      "name": "📄 提取项目块",
+      "type": "n8n-nodes-base.htmlExtract",
+      "typeVersion": 1,
+      "position": [
+        144,
+        -272
+      ],
+      "id": "11038ca5-ab58-4d07-9cfb-cfe893564fed"
+    },
+    {
+      "parameters": {
+        "fieldToSplitOut": "project_html",
+        "options": {}
+      },
+      "name": "🔨 拆分项目",
+      "type": "n8n-nodes-base.itemLists",
+      "typeVersion": 3,
+      "position": [
+        352,
+        -272
+      ],
+      "id": "7c3036dd-1652-47d7-8e2f-feaefc390b42"
+    },
+    {
+      "parameters": {
+        "dataPropertyName": "project_html",
+        "extractionValues": {
+          "values": [
+            {
+              "key": "name",
+              "cssSelector": "h2 a"
+            },
+            {
+              "key": "url_path",
+              "cssSelector": "h2 a",
+              "returnValue": "attribute",
+              "attribute": "href"
+            },
+            {
+              "key": "description",
+              "cssSelector": "p.col-9"
+            },
+            {
+              "key": "language",
+              "cssSelector": "[itemprop='programmingLanguage']"
+            },
+            {
+              "key": "stars_text",
+              "cssSelector": "a[href$='stargazers']"
+            },
+            {
+              "key": "forks_text",
+              "cssSelector": "a[href$='forks']"
+            },
+            {
+              "key": "today_stars_text",
+              "cssSelector": "span.float-sm-right"
+            }
+          ]
+        },
+        "options": {
+          "trimValues": true
+        }
+      },
+      "name": "🔍 提取详情",
+      "type": "n8n-nodes-base.htmlExtract",
+      "typeVersion": 1,
+      "position": [
+        544,
+        -272
+      ],
+      "id": "15a12e43-1e07-4636-b15c-8e4f4d5220b9"
+    },
+    {
+      "parameters": {
+        "jsCode": "// === 1:1 复刻 Python 脚本逻辑 ===\n\n// 解析数字 (处理 1.5k 等格式)\nfunction parseStars(text) {\n  if (!text) return 0;\n  text = text.trim().replace(/,/g, '');\n  if (text.toLowerCase().includes('k')) {\n    return Math.round(parseFloat(text) * 1000);\n  }\n  return parseInt(text) || 0;\n}\n\n// 热度分级 (对应 classify_popularity)\nfunction classifyPopularity(stars) {\n  if (stars < 1000) return \"新兴项目\";\n  if (stars < 10000) return \"热门项目\";\n  if (stars < 50000) return \"明星项目\";\n  return \"顶级项目\";\n}\n\n// 提取技术标签 (对应 extract_tech_tags)\nfunction extractTechTags(description, language) {\n  const tags = [];\n  if (language && language !== '未知') tags.push(language);\n  \n  const keywords = [\n    'AI', 'Machine Learning', 'Deep Learning', 'Neural Network',\n    'Web', 'API', 'Framework', 'Library', 'Tool',\n    'Docker', 'Kubernetes', 'Cloud', 'DevOps',\n    'Database', 'Frontend', 'Backend', 'Full Stack',\n    'Mobile', 'iOS', 'Android', 'React', 'Vue', 'Angular'\n  ];\n  \n  if (description) {\n    const descLower = description.toLowerCase();\n    for (const k of keywords) {\n      if (descLower.includes(k.toLowerCase())) {\n        tags.push(k);\n      }\n    }\n  }\n  // 取前5个\n  return tags.slice(0, 5).join(',') || \"未分类\";\n}\n\nreturn $input.all().map(item => {\n  const json = item.json;\n  const stars = parseStars(json.stars_text);\n  const forks = parseStars(json.forks_text);\n  const today = parseStars(json.today_stars_text ? json.today_stars_text.split(' ')[0] : '0');\n  const language = json.language || '未知';\n  const description = json.description || '无描述';\n  \n  return {\n    json: {\n      '项目名称': json.name ? json.name.replace(/\\s+/g, '').trim() : '未知',\n      '项目链接': 'https://github.com' + (json.url_path || ''),\n      '项目描述': description,\n      '编程语言': language,\n      'Star总数': stars,\n      '今日Star数': today,\n      'Fork数': forks,\n      '热度等级': classifyPopularity(stars),\n      '技术标签': extractTechTags(description, language),\n      '爬取时间': new Date().toISOString().replace('T', ' ').substring(0, 19)\n    }\n  };\n});"
+      },
+      "name": "🧹 数据清洗 (Python逻辑)",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        752,
+        -272
+      ],
+      "id": "48f707e7-b488-4991-9858-90a275cbd6b1"
+    },
+    {
+      "parameters": {
+        "aggregate": "aggregateAllItemData",
+        "options": {}
+      },
+      "name": "📦 聚合所有数据",
+      "type": "n8n-nodes-base.aggregate",
+      "typeVersion": 1,
+      "position": [
+        944,
+        -272
+      ],
+      "id": "d0752847-7184-40da-99e8-f47e25b4f009"
+    },
+    {
+      "parameters": {
+        "jsCode": "// 获取聚合后的数据\nlet projects = [];\n\nconst allItems = $input.all();\nif (allItems.length > 0) {\n    // 如果是 aggregateAllItemData，通常数据在 json 里的某个字段，或者就是 json 本身\n    // 这里做个兼容：如果 json 里有 data 数组，就用 data；否则认为 json 本身就是项目数据\n    if (allItems.length === 1 && Array.isArray(allItems[0].json.data)) {\n         projects = allItems[0].json.data;\n    } else {\n         projects = allItems.map(i => i.json);\n    }\n}\n\n// 简单去重\nconst uniqueProjects = [];\nconst seen = new Set();\nfor (const p of projects) {\n  const name = p['项目名称'];\n  if (name && !seen.has(name)) {\n    seen.add(name);\n    uniqueProjects.push(p);\n  }\n}\n\n// 按 Star 数排序\nuniqueProjects.sort((a, b) => (b['Star总数'] || 0) - (a['Star总数'] || 0));\n\nreturn {\n  json: {\n    body: {\n      generated_at: new Date().toISOString().replace('T', ' ').substring(0, 19),\n      total_projects: uniqueProjects.length,\n      projects: uniqueProjects\n    }\n  }\n};"
+      },
+      "name": "📦 格式化 Payload",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1152,
+        -272
+      ],
+      "id": "4b9d6e0e-57a5-4bc8-bc85-008ad283638f"
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "=# Role\n你是资深技术趋势分析师，擅长从 GitHub 数据中挖掘有价值的技术动态。\n\n# Context\n以下是今日 GitHub Trending 抓取的最新热门项目数据（JSON格式）：\n{{ JSON.stringify($json.body.projects.slice()) }}\n\n# Task\n请根据上述数据，生成一份简报，用于推送到技术团队的企业微信群。\n\n# Requirements\n1. **语言**：使用中文，语气专业且生动。\n2. **翻译**：必须将项目描述翻译为精炼的中文。\n3. **格式**：使用 Markdown，适当使用 Emoji 增加可读性。\n4. **筛选**：从列表中精选出 10 个最值得关注的项目（优先选择 Star 增长快或技术领域热门的项目）。\n\n# Output Structure\n请严格按照以下格式输出：\n\n## 📅 GitHub 每日热榜 ({{ $json.body.generated_at.split(' ')[0] }})\n\n### 📊 整体趋势\n- **概览**：共监控 {{ $json.body.total_projects }} 个热门项目。\n- **核心洞察**：[用一句话总结今天的技术趋势，例如：AI 智能体工具持续霸榜，Rust 生态项目增多等]\n\n### 🔥 精选 Top 项目\n1. **[项目名称](项目链接)**  `[编程语言]`\n   - ⭐ 总星: [数量] | 🔥 今日: [数量]\n   - 📝 **简介**：[中文一句话介绍]\n   - 💡 **推荐理由**：[基于技术标签和描述，简述为什么值得看]\n\n[...列出 10 个项目...]\n\n### 📈 技术风向标\n- **热门语言**：[列出前3名语言]\n- **关键词**：[提取高频技术标签，如 LLM, RAG, Low-code 等]\n\n---\n*数据来源：GitHub Trending | 由 AI 自动生成*",
+        "options": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 3,
+      "position": [
+        1344,
+        -272
+      ],
+      "id": "c55154d6-2039-400b-835b-a021bd06aa32",
+      "name": "🤖 AI 趋势分析1"
+    },
+    {
+      "parameters": {
+        "model": {
+          "__rl": true,
+          "value": "Qwen/Qwen2-7B-Instruct",
+          "mode": "id"
+        },
+        "responsesApiEnabled": false,
+        "options": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.lmChatOpenAi",
+      "typeVersion": 1.3,
+      "position": [
+        1344,
+        -16
+      ],
+      "id": "5ec9ab34-c30d-4c81-9df2-3cec35af3281",
+      "name": "🧠 LLM1",
+      "credentials": {
+        "openAiApi": {
+          "id": "AwYKrdZGn8qBr9UE",
+          "name": "OpenAi account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "values": {
+          "string": [
+            {
+              "name": "webhookUrl",
+              "value": "https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=3aae08ba-c7c7-49a1-ba0d-e771208a6815"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "acff887d-7811-4dce-96d7-132038fac9e7",
+      "name": "🔗 添加 Webhook 地址1",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 2,
+      "position": [
+        1664,
+        -272
+      ]
+    },
+    {
+      "parameters": {
+        "functionCode": "const msg = $json.output ?? '默认消息';\nreturn { \n  data: { \n    message: `通知：${msg}`, \n    webhookUrl: $json.webhookUrl \n  } \n};"
+      },
+      "id": "f21b2778-7a3f-4f00-a2a7-b376ee71f121",
+      "name": "📦 准备消息载荷1",
+      "type": "n8n-nodes-base.function",
+      "typeVersion": 1,
+      "position": [
+        1840,
+        -272
+      ]
+    },
+    {
+      "parameters": {
+        "requestMethod": "POST",
+        "url": "={{$json.data.webhookUrl}}",
+        "jsonParameters": true,
+        "options": {
+          "timeout": 2000
+        },
+        "bodyParametersJson": "={{ JSON.stringify({ msgtype: 'text', text: { content: $json.data.message } }) }}"
+      },
+      "id": "239373be-c438-4c60-a4c5-9a34b7a20e54",
+      "name": "📤 发送到企业微信1",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 2,
+      "position": [
+        2048,
+        -272
+      ]
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "⏰ 每日定时": {
+      "main": [
+        [
+          {
+            "node": "📝 定义语言",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "📝 定义语言": {
+      "main": [
+        [
+          {
+            "node": "🌐 爬取 GitHub",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "🌐 爬取 GitHub": {
+      "main": [
+        [
+          {
+            "node": "📄 提取项目块",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "📄 提取项目块": {
+      "main": [
+        [
+          {
+            "node": "🔨 拆分项目",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "🔨 拆分项目": {
+      "main": [
+        [
+          {
+            "node": "🔍 提取详情",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "🔍 提取详情": {
+      "main": [
+        [
+          {
+            "node": "🧹 数据清洗 (Python逻辑)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "🧹 数据清洗 (Python逻辑)": {
+      "main": [
+        [
+          {
+            "node": "📦 聚合所有数据",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "📦 聚合所有数据": {
+      "main": [
+        [
+          {
+            "node": "📦 格式化 Payload",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "📦 格式化 Payload": {
+      "main": [
+        [
+          {
+            "node": "🤖 AI 趋势分析1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "🤖 AI 趋势分析1": {
+      "main": [
+        [
+          {
+            "node": "🔗 添加 Webhook 地址1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "🧠 LLM1": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "🤖 AI 趋势分析1",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "🔗 添加 Webhook 地址1": {
+      "main": [
+        [
+          {
+            "node": "📦 准备消息载荷1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "📦 准备消息载荷1": {
+      "main": [
+        [
+          {
+            "node": "📤 发送到企业微信1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "versionId": "04f5b8d2-454e-47e7-b8ae-f98544d15776",
+  "meta": {
+    "instanceId": "26447db524178360e5852b10e7b3bd3228b2fb78213aa3950791f088033e32a4"
+  },
+  "id": "i6W7vJJsnSiwUE3P",
+  "tags": []
+}
